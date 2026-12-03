@@ -1,0 +1,382 @@
+package com.bubsgarage.pocketpacket;
+
+/**
+ * In-app help pages. Same markup as APRS2TAK, rendered by MainActivity:
+ *   "# TITLE"         section heading
+ *   "- text"          bullet
+ *   "1. text"         numbered step
+ *   "> text"          tip (highlight colour)
+ *   "! text"          warning (alert colour)
+ *   "@action|Label"   tappable button row (actions handled in MainActivity)
+ *   ""                blank line
+ *   anything else     paragraph
+ */
+final class HelpText {
+
+    static final String[] IDS = {"quick", "terminal", "radio", "battery", "trouble", "check", "bluetooth", "aprs", "winlink", "about"};
+    static final String[] MENU = {"Quick start", "Terminal & connecting", "Radio & DigiRig setup",
+            "Battery & background", "Troubleshooting", "System check", "Bluetooth TNC radios", "APRS mode & APRS2TAK", "Winlink email", "About"};
+
+    static String title(String id) {
+        switch (id) {
+            case "quick": return "QUICK START";
+            case "terminal": return "TERMINAL";
+            case "bluetooth": return "BLUETOOTH TNC";
+            case "aprs": return "APRS MODE";
+            case "winlink": return "WINLINK";
+            case "radio": return "RADIO SETUP";
+            case "battery": return "BATTERY";
+            case "trouble": return "TROUBLESHOOT";
+            case "about": return "ABOUT";
+            default: return "HELP";
+        }
+    }
+
+    static String desc(String id) {
+        switch (id) {
+            case "quick": return "From plugged in to connected";
+            case "terminal": return "Connect to a node, BBS or station";
+            case "bluetooth": return "A radio or TNC instead of the DigiRig";
+            case "aprs": return "Stations, messages, beacons, ATAK";
+            case "winlink": return "Radio email through a gateway";
+            case "radio": return "Handheld, DigiRig and audio level";
+            case "battery": return "Keep monitoring with the screen off";
+            case "trouble": return "Fixes, by symptom";
+            case "about": return "Hamer Radio Labs";
+            default: return "";
+        }
+    }
+
+    static String[] page(String id) {
+        switch (id) {
+            case "quick": return QUICK;
+            case "terminal": return TERMINAL;
+            case "bluetooth": return BLUETOOTH;
+            case "aprs": return APRS;
+            case "winlink": return WINLINK;
+            case "radio": return RADIO;
+            case "battery": return BATTERY;
+            case "trouble": return TROUBLE;
+            case "about": return ABOUT;
+            default: return new String[]{"Page not found."};
+        }
+    }
+
+    private static final String[] QUICK = {
+            "PocketPacket is a packet radio station on your phone. It listens to 1200-baud packet "
+                    + "through a DigiRig and a handheld, shows everything it hears, and connects to "
+                    + "nodes, BBSes and other stations by itself. No TNC, no computer.",
+            "",
+            "# WHAT YOU NEED",
+            "- A handheld on your packet frequency, for example 145.050",
+            "- A DigiRig with its audio and PTT cable for your radio",
+            "- A USB-C cable or adapter from the DigiRig to the phone",
+            "",
+            "# FIRST TIME",
+            "1. Close APRSdroid or any other app using the DigiRig. Only one app can use it at a time.",
+            "2. Set My callsign (CONFIG 1). The terminal uses it with -7 unless you pick another (CONFIG 6).",
+            "3. Plug in the DigiRig and tune the radio to the packet frequency. On the radio: squelch 0, VOX off.",
+            "4. Tap MONITOR 1. Allow audio when asked. That's how Android names audio from the DigiRig.",
+            "5. Set the radio volume so AUDIO peaks around 30-70% while packets are on the air.",
+            "",
+            "# CONNECT",
+            "1. Open TERMINAL 1.",
+            "2. Type  c  and your local node's call or alias (for example  c MYNODE) and tap Enter. Allow USB access the first time (that's PTT).",
+            "3. When it says *** Connected, type node commands like ? or BBS.",
+            "4. Type B to log off, or /d to disconnect.",
+            "",
+            "> If the node can't hear you, see Help 3 for TX audio level and TX delay.",
+            "",
+            "@term|Open the terminal",
+            "@monitor|Start or stop the monitor",
+    };
+
+    private static final String[] TERMINAL = {
+            "The terminal works like the Packet Terminal in Go Bag Command, but the phone does "
+                    + "everything itself: the modem, PTT and the AX.25 connection.",
+            "",
+            "# COMMANDS",
+            "- c CALL : connect, for example  c MYNODE",
+            "- c CALL via DIGI,DIGI : connect through digipeaters or nodes",
+            "- /d : disconnect",
+            "- /s : saved stations (tap one to connect)",
+            "- /m : show everything heard on the channel, dimmed",
+            "- /call N0CALL-7 : the call sign the terminal uses",
+            "- /clear : clear the screen",
+            "Any other /command (like /ex) goes to the station you're connected to. // sends a line starting with /.",
+            "",
+            "- /r NAME : run a saved route,  /stop : stop it",
+            "- /msg : write a BBS message,  /logs : saved sessions",
+            "",
+            "# QUICK KEYS",
+            "- Not connected: CONN, ROUTES, STATIONS, ▲ (earlier lines), MON, HELP",
+            "- Connected: BYE (sends B), ?, /EX, ▲ ▼ (earlier lines), MSG, DISC",
+            "- While a route or message runs: STOP",
+            "",
+            "# SAVED ROUTES",
+            "A route types a whole path for you. Saved as:  NAME: FIRST STATION > hop > hop",
+            "Example:  FAR BBS: MYNODE > c 1 nodeb s > c farbbs s > bbs",
+            "- It connects to the first station, then types each hop and waits for 'Connected to' or 'LINK MADE' before the next.",
+            "- It stops if a node says Failure, Busy or similar, or after 3 minutes without an answer.",
+            "> Add 's' to node connects (c nodec s). Then a failed hop drops you back at the last node instead of disconnecting you.",
+            "",
+            "# BBS MESSAGES (TRIAL)",
+            "1. Get to the BBS prompt (for example with a route).",
+            "2. Tap MSG. Fill in To, Subject and the message.",
+            "3. SEND types S CALL, the subject, your lines and /EX, answering the BBS's prompts.",
+            "- Send command S suits KPC and many BBSes; BPQ uses SP for a personal message.",
+            "",
+            "# SESSION LOGS",
+            "- Every session is saved, like the desktop terminal's sessions folder. TERMINAL 4 lists them; open one to read, share or save it to Downloads.",
+            "",
+            "# THE SCREEN",
+            "- ● CONNECTED, ◌ CONNECTING or ○ not connected at the top. Deep in a chain it also shows where you are (at FARBBS), and the prompt follows: FARBBS>",
+            "- The typing box grows to 4 lines for long messages. There's no autocorrect, so call signs and commands go out exactly as typed.",
+            "- When a session ends it says who ended it: the node, or you.",
+            "- Your typed lines in the station colour, *** messages bright, problems in red",
+            "- TX lights up while the phone is transmitting",
+            "- When a station asks for a password, what you type is hidden",
+            "",
+            "# IF IT WON'T CONNECT",
+            "- No answer: the station didn't hear you, or you didn't hear it. Check TX audio level and TX delay (Help 3).",
+            "- Busy: the station answered but won't take a connection right now.",
+            "- Don't use the same call and SSID as your node, BBS or another program on the air.",
+            "",
+            "@term|Open the terminal",
+    };
+
+    private static final String[] BLUETOOTH = {
+            "Instead of the DigiRig, PocketPacket can use a TNC over Bluetooth: a radio with a built-in TNC, "
+                    + "or a stand-alone TNC box. The TNC does the modem, PTT and channel access; the phone "
+                    + "talks to it in KISS, the standard TNC language.",
+            "",
+            "# WHAT WORKS",
+            "- Classic Bluetooth serial (SPP): Kenwood TH-D74 / TH-D75 in KISS mode, Mobilinkd TNC2 / TNC3, "
+                    + "and most stand-alone Bluetooth TNCs.",
+            "- BLE with the KISS service: Mobilinkd TNC4 and TNCs that follow it.",
+            "- BLE serial (Nordic UART): many ESP32 and home-built TNCs.",
+            "- Other BLE TNCs: PocketPacket looks for a send and a receive channel and tries them.",
+            "",
+            "# SET IT UP",
+            "1. Put the radio or TNC in KISS mode (see its manual).",
+            "2. Classic Bluetooth: pair it in Android's Bluetooth settings first. BLE: no pairing needed.",
+            "3. RADIO 8: switch Radio link to Bluetooth TNC.",
+            "4. RADIO 9: pick your TNC from Paired, or Scan for BLE.",
+            "5. MONITOR 1 starts the link. STATUS shows the TNC and how it's connected.",
+            "6. Open the terminal and connect as usual.",
+            "",
+            "- TX delay and TX tail (RADIO 2 and 3) are sent to the TNC when the link starts.",
+            "- The DigiRig settings (PTT, TX audio level, RX audio source, recording) don't apply.",
+            "",
+            "# IF IT WON'T CONNECT",
+            "- Is the TNC on, in KISS mode, and not connected to another app (APRSdroid)?",
+            "- Classic: unpair and pair again. Some radios want the pairing PIN 0000 or 1234.",
+            "- BLE: scan again with the TNC close by.",
+            "- Connects but nothing decodes: check the TNC's own audio settings, and that the radio is on the packet frequency.",
+            "",
+            "> Got it working with your radio? Tell us which one at github.com/BubsGarage, so it can go on the list.",
+    };
+
+    private static final String[] WINLINK = {
+            "Winlink is email over radio. PocketPacket connects to a Winlink RMS gateway on the "
+                    + "packet frequency (or to the Winlink server over the internet), sends your "
+                    + "outbox and brings in new mail. Your address is your call sign @winlink.org.",
+            "",
+            "# SETTING UP",
+            "1. You need a Winlink account. If you've never used Winlink, the first connection "
+                    + "makes one, and the password arrives as your first message. Or create it "
+                    + "with Winlink Express or Pat.",
+            "2. WINLINK 8: your Winlink call sign (normally without an SSID) and password.",
+            "3. WINLINK 7: the gateway's call sign, for example N0CALL-10. Add \"via\" and a "
+                    + "digipeater if you can't reach it direct.",
+            "4. Packet mode, radio on the gateway's frequency, monitor running (MONITOR 1).",
+            "",
+            "# SENDING AND RECEIVING",
+            "- WINLINK 4 writes a message. To can be call signs (N0CALL) or email addresses, "
+                    + "separated by commas. It waits in the outbox.",
+            "- WINLINK 5 calls the gateway and exchanges mail both ways, then hangs up. "
+                    + "Watch it on the session screen. Stop ends it at once.",
+            "- WINLINK 6 does the same over Wi-Fi or mobile data, no radio needed. Handy to "
+                    + "test your account, or to get mail when the radio's packed away.",
+            "- New mail pops up as a notification. Attachments can be saved to Downloads.",
+            "> 1200 baud moves about 100 bytes a second, less through digipeaters. Keep "
+                    + "messages short; a photo can take many minutes.",
+            "",
+            "# YOUR PASSWORD",
+            "Winlink uses secure login: the gateway sends a challenge and PocketPacket answers "
+                    + "with a code worked out from your password. The password itself never goes "
+                    + "on the air. It's kept in PocketPacket's private storage on this phone.",
+            "",
+            "# WHEN IT DOESN'T WORK",
+            "- Login failed: check the password (it's case-sensitive) at winlink.org.",
+            "- \"isn't a gateway\": that call sign is a node or BBS, not an RMS. Check the call.",
+            "- No answer: same checks as the terminal. Can you connect to the gateway from the "
+                    + "terminal (c N0CALL-10)? You should see a [WL2K-...] line.",
+            "- The session screen shows every protocol line, and Session log keeps the last one.",
+            "",
+            "# THE RULES",
+            "Winlink is amateur radio: no business or commercial messages, no encryption, and "
+                    + "everything you send can be read by monitoring stations. The Winlink system "
+                    + "enforces third-party rules for countries the US has no agreement with.",
+            "",
+            "PocketPacket's Winlink code is ported from Pat's wl2k-go (Martin Hebnes Pedersen "
+                    + "LA5NTA, MIT licence), with LZHUF compression from lzhuf.c (Okumura, "
+                    + "Yoshizaki, Rikitake). PocketPacket isn't affiliated with the Winlink "
+                    + "Development Team.",
+            "",
+            "@help:radio|Radio & DigiRig setup",
+    };
+
+    private static final String[] APRS = {
+            "APRS mode turns PocketPacket into an APRS station: it shows who's on the air and where, "
+                    + "sends and receives APRS messages, and beacons your position from the phone's GPS. "
+                    + "Same DigiRig (or Bluetooth TNC), same radio.",
+            "",
+            "# GETTING ON THE AIR",
+            "1. Tune the radio to 144.390 MHz (the North American APRS frequency). Squelch 0, VOX off, "
+                    + "same as for packet.",
+            "2. Tap MODE on the main screen to switch to APRS. Allow location when asked.",
+            "3. Check APRS 7 (your APRS call). It starts as your terminal call, for example N0CALL-7. "
+                    + "-7 is the usual SSID for a handheld, -9 for a car.",
+            "4. Start the monitor (MONITOR 1). Stations show up in APRS 1 as they're heard.",
+            "5. Tap Beacon now (APRS 3) to send your position. Look yourself up on aprs.fi to see if "
+                    + "a digipeater or iGate heard you.",
+            "",
+            "# BEACONS",
+            "- SMART (the default) beacons every 30 minutes when you're still, more often the faster "
+                    + "you go (every 90 s at highway speed), and right after a turn.",
+            "- Or pick a fixed rate (1 to 30 minutes), or OFF to only beacon when you tap Beacon now.",
+            "- Position (APRS 5): blank uses the GPS. For a home station type a fixed spot, like "
+                    + "34.0522, -118.2437. A fixed spot never moves and doesn't need the GPS.",
+            "- Path (APRS 8): WIDE1-1,WIDE2-1 is right for most places. Use WIDE2-1 in a car in a "
+                    + "busy area, or leave it blank if you only want to reach one nearby digi or iGate.",
+            "> Keep beacons sensible: every packet ties up the channel for everyone in range.",
+            "",
+            "# MESSAGES",
+            "- APRS 2 lists your conversations. Tap a station's page, then Message, or New message.",
+            "- Messages are up to 67 characters. PocketPacket sends each one up to 5 times (30 s, 1, 2, "
+                    + "4 min apart) until the other station acks it. ✓ means it was delivered.",
+            "- Messages to you are acked automatically and pop up as a notification.",
+            "> To text a phone or email from APRS, gateways like SMSGTE and EMAIL-2 work if an iGate "
+                    + "hears you. Look up their rules first.",
+            "",
+            "# APRS2TAK AND ATAK",
+            "PocketPacket shares every position it hears the same way APRSdroid does. In APRS2TAK 1.3 "
+                    + "or later, set Source to PocketPacket (or Both). APRS stations then show up in "
+                    + "ATAK with no APRSdroid needed.",
+            "- APRS 0 turns this sharing on or off.",
+            "- Your own beacons are shared too. APRS2TAK hides them (ATAK already shows you) but uses "
+                    + "them for its test marker.",
+            "",
+            "# PACKET AND APRS",
+            "The terminal still works in APRS mode, but APRS is on 144.390 and your node is on "
+                    + "145.050, so you'll want packet mode for the terminal. Switching modes doesn't "
+                    + "retune the radio. Do that by hand.",
+            "",
+            "@help:radio|Radio & DigiRig setup",
+            "@check|System check",
+    };
+
+    private static final String[] RADIO = {
+            "# RECEIVE",
+            "- Tune to your node's frequency (most are between 145.010 and 145.090).",
+            "- Squelch at 0 (fully open). PocketPacket finds packets in the hiss itself. Any radio squelch opens too late and chops off the start of the other station's reply.",
+            "- The AUDIO bar in STATUS should peak around 30-70% (GOOD) while a packet plays.",
+            "! TOO LOUD means the sound is clipping. Turn the volume down.",
+            "",
+            "# TRANSMIT",
+            "- PTT (RADIO 1): DigiRig RTS keys the radio through the DigiRig cable. Use radio VOX only if your cable has no PTT line.",
+            "! Turn the radio's VOX OFF when PTT is DigiRig RTS. VOX holds the radio on the air after each packet and covers up the other station's answer.",
+            "- The first time it transmits, Android asks to allow USB access to the DigiRig. Allow it.",
+            "- TX audio level (RADIO 4): how loud the tones go into the radio. Too low and the node can't decode you; too high and it distorts. Start at 50%.",
+            "- The phone's media volume also sets the level into the DigiRig. Keep it the same each time.",
+            "- TX delay (RADIO 2): time for the radio to key up before data starts. 300 ms suits most handhelds. If the first packet is never heard, raise it.",
+            "- TX tail (RADIO 3): how long the radio stays keyed after the data. Keep it short; raise it only if the end of your packets gets cut off.",
+            "",
+            "# SETTING TX AUDIO LEVEL",
+            "1. Tap RADIO 6 (Send test packet) a few times, near your node.",
+            "2. Look at the node's Direwolf log. Each packet it hears shows 'audio level = N'.",
+            "3. Aim for about 50 (Direwolf's own advice). Lower or raise RADIO 4 and test again.",
+            "! If the node's log shows nothing at all, the node isn't decoding you: check that the radio keys up, then raise RADIO 4.",
+            "",
+            "# DIGIRIG",
+            "- PocketPacket finds the DigiRig on its own and takes its audio with Android's voice processing turned off.",
+            "- If STATUS says Phone mic, unplug the DigiRig, plug it back in, then stop and start the monitor.",
+            "- Only one app gets the audio input at a time. If AUDIO says SILENT, close the other app (recorder, APRSdroid).",
+            "- RX audio source (RADIO 5): raw, voice or mic. If packets never decode, try the next one.",
+            "- RADIO 7 records 30 s of exactly what the decoder hears, to Downloads, so it can be checked on a computer.",
+            "",
+            "> The log line format is FROM>TO,DIGI* <TYPE C/R S# R# P/F>. Frames the phone sent are marked TX.",
+    };
+
+    private static final String[] BATTERY = {
+            "PocketPacket keeps listening with the screen off. It shows a notification while the monitor runs.",
+            "",
+            "Some phones still stop background apps to save battery. If the log has gaps after the screen has been off a while:",
+            "1. Tap the button below and allow PocketPacket to run unrestricted.",
+            "2. Check CONFIG 5 says [OK].",
+            "",
+            "@battery|Battery: allow unrestricted",
+            "@notif|Allow notifications",
+    };
+
+    private static final String[] TROUBLE = {
+            "# NOTHING SHOWS UP",
+            "- Is the monitor running? STATUS should say [RUNNING].",
+            "- Does the AUDIO bar move when you hear a packet on the radio? If not, check the cable and volume.",
+            "- Is another app (APRSdroid) using the DigiRig? Close it and restart the monitor.",
+            "",
+            "# CONNECTS, THEN NOTHING / SPOTTY",
+            "- Radio squelch must be 0 (open). A squelch chops the start of every reply.",
+            "- Radio VOX must be off. VOX keeps you transmitting while the node answers.",
+            "",
+            "# THE NODE DOESN'T ANSWER",
+            "- Watch the radio: does it key up (TX light) when you connect? If not, check PTT (RADIO 1) and USB access (Help 6).",
+            "- It keys up but no answer: send a test packet (RADIO 6) and look at the node's Direwolf log (Help 3).",
+            "- The terminal says transmit audio went somewhere other than the DigiRig: replug the DigiRig, restart the monitor.",
+            "- Listen on another radio: the tones should sound clean, not distorted.",
+            "",
+            "# INPUT SAYS PHONE MIC",
+            "- Unplug the DigiRig, plug it back in, then stop and start the monitor.",
+            "- Try a different USB-C adapter. Some only carry power.",
+            "",
+            "# TOO LOUD",
+            "- Turn the radio volume down until the bar stays under about 70%.",
+            "",
+            "# STOPS WITH THE SCREEN OFF",
+            "- See Help 4 (Battery & background).",
+            "",
+            "# MICROPHONE PERMISSION",
+            "- Android calls the DigiRig's audio a microphone. Allow it in Settings, Apps, PocketPacket, Permissions.",
+            "",
+            "@check|Run system check",
+    };
+
+    private static final String[] ABOUT = {
+            "PocketPacket is packet radio in your pocket: a DigiRig, a handheld and your phone. "
+                    + "Its own software modem, PTT and AX.25 connection do what a TNC does. "
+                    + "No TNC, no internet, no computer.",
+            "",
+            "# HAMER RADIO LABS",
+            "A Hamer Radio Labs project, from Bub's Garage.",
+            "",
+
+            "# CREDITS",
+            "- Winlink protocol and LZHUF compression ported from wl2k-go, the library behind Pat "
+                    + "(Martin Hebnes Pedersen LA5NTA, MIT licence)",
+            "- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake",
+            "- DejaVu Sans Mono font (Bitstream Vera license)",
+            "- Look and colour themes from Go Bag Command and APRS2TAK",
+            "Not affiliated with the Winlink Development Team.",
+            "",
+            "# LICENCE",
+            "PocketPacket is free software under the MIT licence: use it, change it, share it. "
+                    + "The source is on GitHub.",
+            "",
+            "# COPYRIGHT",
+            "(c) 2026 Bub's Garage. HRL and Hamer Radio Labs, including the HRL name, logos and badge, "
+                    + "are the property of Bub's Garage.",
+            "",
+            "@github|github.com/BubsGarage",
+    };
+}

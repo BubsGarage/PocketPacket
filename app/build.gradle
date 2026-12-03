@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing reads keystore.properties (not in git). See RELEASING.md.
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) keystore.load(new FileInputStream(keystoreFile))
+
+android {
+    namespace 'com.bubsgarage.pocketpacket'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.bubsgarage.pocketpacket'
+        minSdk 26
+        targetSdk 35
+        versionCode 11
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile rootProject.file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystoreFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No library dependencies: plain Android APIs only.

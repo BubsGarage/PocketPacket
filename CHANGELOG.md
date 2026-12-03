@@ -1,0 +1,48 @@
+# Changelog
+
+## 1.0 — first public release
+- First-run setup guide (also CONFIG 7).
+- Home screen order: MONITOR, TERMINAL, WINLINK, CONFIG, RADIO, HELP (APRS on top in APRS mode).
+- MIT licence, third-party notices, signed release builds.
+
+## 0.9 — Winlink
+- Winlink email over packet (to an RMS gateway) or over the internet (telnet to the CMS).
+- Inbox, outbox, sent and archive; reply, reply all, forward, edit; attachments to Downloads.
+- Secure login; live session screen with protocol trace and Stop.
+- B2F and LZHUF ported from wl2k-go (Pat).
+
+## 0.8 — APRS
+- APRS mode: stations heard, messages with acks and retries, GPS or fixed-position beacons,
+  SmartBeaconing, symbol picker.
+- Decodes uncompressed, compressed and Mic-E positions, objects, items, status, messages and
+  third-party packets.
+- Shares positions with APRS2TAK (same broadcast format as APRSdroid).
+
+## 0.7 — Bluetooth TNC
+- Bluetooth KISS TNCs: Classic SPP, BLE KISS, Nordic UART and auto-detected BLE serial services.
+
+## 0.6
+- The prompt and status follow you through a chain of nodes.
+- Typing box grows to 4 lines, no autocorrect; command history.
+- Quick keys change with the situation.
+- Says who ended a session.
+- Saved routes through node networks (`/r NAME`), waiting for each "Connected to".
+- BBS message editor.
+- Session logs: read, share or save to Downloads.
+
+## 0.5
+- Band-pass filter in front of the decoder (fixes handhelds that add low-frequency rumble).
+- Help and system check: squelch 0, VOX off.
+
+## 0.4
+- RADIO section: PTT, TX delay, TX tail, TX audio level, RX audio source, send test packet,
+  30-second audio recorder.
+- PTT released on the transmission's real length.
+- The station's own transmissions heard back through the cable are ignored.
+- AUDIO meter states: TX, SILENT, GOOD, TOO LOUD.
+
+## 0.3
+- Terminal: AX.25 connected mode with its own PTT and carrier sense; saved stations; quick keys.
+
+## 0.2
+- Packet monitor and log; HRL look, themes and boot screen.

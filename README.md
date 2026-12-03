@@ -1,0 +1,122 @@
+# PocketPacket
+
+**Packet radio in your pocket.** An Android app that turns a phone, a DigiRig and a handheld radio
+into a complete 1200-baud packet station: a terminal for nodes and BBSes, APRS, and Winlink email.
+PocketPacket has its own software modem, PTT control and AX.25 connection handling, so there's no
+TNC, no Direwolf and no computer in the chain.
+
+A **Hamer Radio Labs** project, from Bub's Garage.
+
+## Features
+
+- **Monitor**: decodes 1200-baud AX.25 (Bell 202 AFSK) from the radio's audio, with a packet log
+  and an audio level meter that tells you when the radio is too loud or too quiet.
+- **Terminal**: connects to nodes, BBSes and stations (`c CALL`, `c CALL via DIGI`), with saved
+  stations, saved multi-hop routes through a node network, BBS message sending, and a log of every
+  session. Works like a classic packet terminal.
+- **APRS**: stations heard with distance and direction, APRS messages with acks and retries, and
+  position beacons from the phone's GPS (SmartBeaconing) or a fixed spot. Shares positions with
+  [APRS2TAK](https://github.com/BubsGarage/APRS2TAK) so they show up in ATAK.
+- **Winlink**: radio email through an RMS gateway over packet, or through the Winlink server over
+  the internet. Inbox, outbox, reply, forward, attachments saved to Downloads, secure login.
+- **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig.
+- Runs in the background with the screen off. 14 colour themes, built-in help and a system check.
+
+## What you need
+
+- An amateur radio licence. PocketPacket transmits, so a call sign is required.
+- An Android phone, Android 8.0 or newer, with USB-C (USB host).
+- A 2 m (or 70 cm) FM radio. A handheld is fine.
+- A [DigiRig Mobile](https://digirig.net) and the audio/PTT cable for your radio. **Or** a radio
+  or TNC with Bluetooth KISS.
+
+Radio settings: **squelch 0** (fully open) and **VOX off**. PocketPacket keys the radio through the
+DigiRig's PTT line.
+
+## Install
+
+Download the APK from the [latest release](https://github.com/BubsGarage/PocketPacket/releases/latest),
+open it on the phone and allow installing from that source. The first time you open PocketPacket,
+a setup guide walks you through your call sign, radio link, permissions and battery settings.
+
+## Quick start
+
+1. Plug the DigiRig into the phone and the radio. Tune to your local packet node's frequency
+   (in North America usually between 145.010 and 145.090).
+2. **MONITOR 1** starts the monitor. Allow audio, notifications and, on first transmit, USB access
+   (that's PTT).
+3. Turn the radio's volume until the AUDIO bar peaks in the GOOD range while packets are heard.
+4. **TERMINAL 1**, then type `c` and your node's call or alias, and press Enter.
+
+The HELP section in the app covers everything else: radio setup, the terminal, APRS, Winlink,
+Bluetooth TNCs and troubleshooting.
+
+## Build from source
+
+Android Studio (or just the Android SDK and the Gradle wrapper). No third-party libraries.
+
+```
+git clone https://github.com/BubsGarage/PocketPacket
+cd PocketPacket
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties     # where your Android SDK is
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Signed release builds: see [RELEASING.md](RELEASING.md).
+
+## Tests
+
+The radio and protocol code (`core/`) is plain Java and is tested without a phone:
+
+```
+javac -d build app/src/main/java/com/bubsgarage/pocketpacket/core/*.java tools/*.java
+java -cp build ModemTest       # modem vs noise, tone tilt, de-emphasis, clock drift, overdrive
+java -cp build ModemTest x.wav # decode a 16-bit mono WAV recording
+java -cp build LinkTest        # AX.25 connected mode vs a simulated node, lossy channel, digipeater
+java -cp build LinkTest stress # 200 random sessions at 25% loss
+java -cp build SessionTest     # terminal, node tracking, routes, BBS messages
+java -cp build KissTest        # KISS framing for Bluetooth TNCs
+java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
+java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
+```
+
+## How it's built
+
+| File | What it does |
+|---|---|
+| `core/AfskDemodulator.java` | Bell 202 demodulator: band-pass filter, 5 slicers, clock recovery |
+| `core/HdlcDecoder.java` | NRZI, flags, bit unstuffing, FCS check |
+| `core/AfskModulator.java` | Tone generator for transmit |
+| `core/Ax25Frame.java` | AX.25 frame parse and encode |
+| `core/Ax25Link.java` | AX.25 2.0 connected mode (SABM/UA/DISC/DM, I/RR/RNR/REJ, timers, retries, digis) |
+| `core/TermSession.java`, `core/NodeTracker.java`, `core/ScriptRunner.java` | Terminal, where-am-I tracking, routes and BBS messages |
+| `core/Kiss.java` | KISS framing |
+| `core/Aprs.java`, `core/AprsMessenger.java`, `core/AprsStations.java`, `core/SmartBeacon.java` | APRS |
+| `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
+| `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
+| `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, DigiRig PTT (CP2102 RTS, no library) |
+| `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
+| `AprsEngine.java`, `WinlinkEngine.java` | GPS beacons and APRS2TAK sharing; Winlink over radio or internet |
+| `MainActivity.java`, `HelpText.java` | All screens and help pages, drawn on the HRL character grid |
+| `HrlTheme.java`, `TermView.java`, `Logos.java` | The HRL Android UI kit |
+
+## Rules of the road
+
+PocketPacket transmits on amateur frequencies, so you're responsible for operating legally: use
+your own call sign, keep beacons and traffic sensible, and follow your local band plan. Winlink is
+amateur radio too: no business messages and no encryption, and anything you send can be read by
+monitoring stations.
+
+## Credits and licence
+
+PocketPacket is released under the [MIT licence](LICENSE). The Hamer Radio Labs and HRL names and
+logos are not covered by the licence; see LICENSE.
+
+- Winlink protocol and LZHUF compression ported from [wl2k-go](https://github.com/la5nta/wl2k-go),
+  the library behind Pat, by Martin Hebnes Pedersen LA5NTA (MIT).
+- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake.
+- DejaVu Sans Mono font.
+
+Full notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). PocketPacket is not affiliated with
+the Winlink Development Team or ARSFI.

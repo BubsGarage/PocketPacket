@@ -1,0 +1,436 @@
+package com.bubsgarage.pocketpacket;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothSocket;
+import android.content.Context;
+import android.os.Build;
+import android.util.Log;
+
+import com.bubsgarage.pocketpacket.core.Kiss;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * A KISS TNC over Bluetooth, the way most radios and TNCs offer it:
+ *
+ *  - Classic Bluetooth serial port (SPP/RFCOMM): Kenwood TH-D74/D75 in KISS mode, Mobilinkd TNC2/TNC3,
+ *    many stand-alone TNCs.
+ *  - BLE with the KISS service (Mobilinkd TNC4 and others that follow it).
+ *  - BLE "Nordic UART" serial: common on ESP32 / DIY TNCs.
+ *  - Any other BLE device with one write and one notify characteristic in a service (tried last).
+ *
+ * The phone sends and receives KISS; the TNC does the modem, PTT and channel access.
+ */
+@SuppressLint("MissingPermission")   // callers check BLUETOOTH_CONNECT first
+abstract class BtTnc {
+    private static final String TAG = "PocketPacket";
+
+    static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    // KISS over BLE (Mobilinkd TNC4 and compatible)
+    static final UUID KISS_SERVICE = UUID.fromString("00000001-ba2a-46c9-ae49-01b0961f68bb");
+    static final UUID KISS_TX = UUID.fromString("00000002-ba2a-46c9-ae49-01b0961f68bb");  // phone writes
+    static final UUID KISS_RX = UUID.fromString("00000003-ba2a-46c9-ae49-01b0961f68bb");  // TNC notifies
+    // Nordic UART Service
+    static final UUID NUS_SERVICE = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+    static final UUID NUS_RX = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");    // phone writes
+    static final UUID NUS_TX = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");    // device notifies
+    static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    interface Listener {
+        void onFrame(byte[] ax25);
+        void onClosed(String why);
+    }
+
+    protected final Listener listener;
+    protected final Kiss.Decoder decoder;
+    protected volatile boolean open;
+    protected String kind = "";
+
+    protected BtTnc(Listener l) {
+        listener = l;
+        decoder = new Kiss.Decoder((port, ax25) -> {
+            if (port == 0) listener.onFrame(ax25);
+        });
+    }
+
+    abstract void write(byte[] kissBytes);
+
+    abstract void close();
+
+    boolean isOpen() {
+        return open;
+    }
+
+    /** "classic serial", "BLE KISS", "BLE Nordic UART"... for the status line. */
+    String kind() {
+        return kind;
+    }
+
+    static BluetoothAdapter adapter(Context c) {
+        BluetoothManager bm = (BluetoothManager) c.getSystemService(Context.BLUETOOTH_SERVICE);
+        return bm == null ? null : bm.getAdapter();
+    }
+
+    /** Result of open(): a connected TNC, or the reason it didn't connect. */
+    static final class Result {
+        final BtTnc tnc;
+        final String error;
+
+        Result(BtTnc t, String e) {
+            tnc = t;
+            error = e;
+        }
+    }
+
+    /** Connect to the device (blocking, up to ~20 s). Tries what the device type suggests first. */
+    static Result open(Context c, String address, Listener l) {
+        BluetoothAdapter a = adapter(c);
+        if (a == null) return new Result(null, "This phone has no Bluetooth");
+        if (!a.isEnabled()) return new Result(null, "Bluetooth is off - turn it on and try again");
+        BluetoothDevice d;
+        try {
+            d = a.getRemoteDevice(address);
+        } catch (IllegalArgumentException e) {
+            return new Result(null, "Bluetooth TNC address is wrong - pick the device again (RADIO 2)");
+        }
+        int type;
+        try {
+            type = d.getType();
+        } catch (SecurityException e) {
+            return new Result(null, "PocketPacket needs Bluetooth permission");
+        }
+        String err1 = null, err2 = null;
+        if (type == BluetoothDevice.DEVICE_TYPE_LE) {
+            Ble b = new Ble(c, d, l);
+            err1 = b.connect();
+            if (err1 == null) return new Result(b, null);
+            return new Result(null, err1);
+        }
+        Classic s = new Classic(a, d, l);
+        err1 = s.connect();
+        if (err1 == null) return new Result(s, null);
+        if (type != BluetoothDevice.DEVICE_TYPE_CLASSIC) {          // dual-mode or unknown: try BLE too
+            Ble b = new Ble(c, d, l);
+            err2 = b.connect();
+            if (err2 == null) return new Result(b, null);
+        }
+        return new Result(null, err1 + (err2 != null ? " / BLE: " + err2 : ""));
+    }
+
+    // ================================================================ classic Bluetooth (SPP)
+
+    static final class Classic extends BtTnc {
+        private final BluetoothAdapter adapter;
+        private final BluetoothDevice dev;
+        private BluetoothSocket sock;
+        private OutputStream out;
+
+        Classic(BluetoothAdapter a, BluetoothDevice d, Listener l) {
+            super(l);
+            adapter = a;
+            dev = d;
+            kind = "classic serial";
+        }
+
+        String connect() {
+            try {
+                adapter.cancelDiscovery();
+            } catch (SecurityException ignored) {
+            }
+            IOException last = null;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    sock = attempt == 0 ? dev.createRfcommSocketToServiceRecord(SPP)
+                            : dev.createInsecureRfcommSocketToServiceRecord(SPP);
+                    sock.connect();
+                    out = sock.getOutputStream();
+                    final InputStream in = sock.getInputStream();
+                    open = true;
+                    Thread t = new Thread(() -> readLoop(in), "PocketPacket-bt-read");
+                    t.start();
+                    return null;
+                } catch (IOException e) {
+                    last = e;
+                    try {
+                        if (sock != null) sock.close();
+                    } catch (IOException ignored) {
+                    }
+                } catch (SecurityException e) {
+                    return "PocketPacket needs Bluetooth permission";
+                }
+            }
+            return "Classic Bluetooth didn't connect (" + (last == null ? "?" : last.getMessage())
+                    + "). Is the TNC on, paired, and in KISS mode?";
+        }
+
+        private void readLoop(InputStream in) {
+            byte[] buf = new byte[512];
+            try {
+                while (open) {
+                    int n = in.read(buf);
+                    if (n < 0) break;
+                    decoder.feed(buf, 0, n);
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "bt read", e);
+            }
+            boolean was = open;
+            open = false;
+            if (was) listener.onClosed("Bluetooth TNC disconnected");
+        }
+
+        @Override
+        synchronized void write(byte[] kissBytes) {
+            if (!open || out == null) return;
+            try {
+                out.write(kissBytes);
+                out.flush();
+            } catch (IOException e) {
+                Log.w(TAG, "bt write", e);
+            }
+        }
+
+        @Override
+        void close() {
+            open = false;
+            try {
+                if (sock != null) sock.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    // ================================================================ BLE
+
+    static final class Ble extends BtTnc {
+        private final Context ctx;
+        private final BluetoothDevice dev;
+        private BluetoothGatt gatt;
+        private BluetoothGattCharacteristic txChar, rxChar;
+        private int mtu = 23;
+        private final CountDownLatch ready = new CountDownLatch(1);
+        private volatile String failure;
+        private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
+        private boolean writing;
+
+        Ble(Context c, BluetoothDevice d, Listener l) {
+            super(l);
+            ctx = c.getApplicationContext();
+            dev = d;
+        }
+
+        String connect() {
+            try {
+                gatt = dev.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE);
+            } catch (SecurityException e) {
+                return "PocketPacket needs Bluetooth permission";
+            }
+            if (gatt == null) return "BLE connect failed";
+            try {
+                if (!ready.await(20, TimeUnit.SECONDS)) failure = "BLE TNC didn't answer within 20 s";
+            } catch (InterruptedException e) {
+                failure = "interrupted";
+            }
+            if (failure != null) {
+                close();
+                return failure;
+            }
+            open = true;
+            return null;
+        }
+
+        private void fail(String why) {
+            if (failure == null) failure = why;
+            ready.countDown();
+        }
+
+        private final BluetoothGattCallback cb = new BluetoothGattCallback() {
+            @Override
+            public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    if (!g.requestMtu(247)) g.discoverServices();
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    boolean was = open;
+                    open = false;
+                    fail("BLE disconnected (status " + status + ")");
+                    if (was) listener.onClosed("Bluetooth TNC disconnected");
+                    g.close();
+                }
+            }
+
+            @Override
+            public void onMtuChanged(BluetoothGatt g, int m, int status) {
+                if (status == BluetoothGatt.GATT_SUCCESS) mtu = m;
+                g.discoverServices();
+            }
+
+            @Override
+            public void onServicesDiscovered(BluetoothGatt g, int status) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail("BLE service discovery failed (" + status + ")");
+                    return;
+                }
+                if (!pick(g)) {
+                    fail("This BLE device has no KISS / serial service PocketPacket knows");
+                    return;
+                }
+                g.setCharacteristicNotification(rxChar, true);
+                BluetoothGattDescriptor d = rxChar.getDescriptor(CCCD);
+                if (d == null) {          // some devices notify without a CCCD
+                    ready.countDown();
+                    return;
+                }
+                byte[] v = (rxChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                        ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+                boolean ok;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    ok = g.writeDescriptor(d, v) == BluetoothGatt.GATT_SUCCESS;
+                } else {
+                    d.setValue(v);
+                    ok = g.writeDescriptor(d);
+                }
+                if (!ok) fail("Couldn't turn on BLE notifications");
+            }
+
+            @Override
+            public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+                if (status == BluetoothGatt.GATT_SUCCESS) ready.countDown();
+                else fail("BLE notifications refused (" + status + ")");
+            }
+
+            @Override
+            public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) {
+                decoder.feed(value, 0, value.length);           // Android 13+
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+                if (Build.VERSION.SDK_INT >= 33) return;          // handled above
+                byte[] v = c.getValue();
+                if (v != null) decoder.feed(v, 0, v.length);
+            }
+
+            @Override
+            public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+                synchronized (Ble.this) {
+                    writing = false;
+                    writeNext();
+                }
+            }
+        };
+
+        /** Find the TNC's write and notify characteristics. */
+        private boolean pick(BluetoothGatt g) {
+            BluetoothGattService s = g.getService(KISS_SERVICE);
+            if (s != null && s.getCharacteristic(KISS_TX) != null && s.getCharacteristic(KISS_RX) != null) {
+                txChar = s.getCharacteristic(KISS_TX);
+                rxChar = s.getCharacteristic(KISS_RX);
+                kind = "BLE KISS";
+                return true;
+            }
+            s = g.getService(NUS_SERVICE);
+            if (s != null && s.getCharacteristic(NUS_RX) != null && s.getCharacteristic(NUS_TX) != null) {
+                txChar = s.getCharacteristic(NUS_RX);
+                rxChar = s.getCharacteristic(NUS_TX);
+                kind = "BLE Nordic UART";
+                return true;
+            }
+            for (BluetoothGattService sv : g.getServices()) {
+                String u = sv.getUuid().toString().toLowerCase();
+                // skip the standard Bluetooth services (generic access, device info, battery...)
+                if (u.startsWith("0000180") || u.startsWith("0000181")) continue;
+                BluetoothGattCharacteristic w = null, n = null;
+                for (BluetoothGattCharacteristic ch : sv.getCharacteristics()) {
+                    int p = ch.getProperties();
+                    if (w == null && (p & (BluetoothGattCharacteristic.PROPERTY_WRITE
+                            | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0) w = ch;
+                    if (n == null && (p & (BluetoothGattCharacteristic.PROPERTY_NOTIFY
+                            | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) n = ch;
+                }
+                if (w != null && n != null) {
+                    txChar = w;
+                    rxChar = n;
+                    kind = "BLE serial (auto-detected)";
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        synchronized void write(byte[] kissBytes) {
+            if (!open) return;
+            int chunk = Math.max(20, mtu - 3);
+            for (int i = 0; i < kissBytes.length; i += chunk) {
+                byte[] part = new byte[Math.min(chunk, kissBytes.length - i)];
+                System.arraycopy(kissBytes, i, part, 0, part.length);
+                queue.add(part);
+            }
+            writeNext();
+        }
+
+        /** One GATT write at a time; the next one starts when the last is acknowledged. */
+        @SuppressWarnings("deprecation")
+        private void writeNext() {
+            if (!open) {
+                queue.clear();
+                return;
+            }
+            if (writing || queue.isEmpty() || gatt == null) return;
+            byte[] part = queue.poll();
+            int type = (txChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                    ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+            boolean ok;
+            if (Build.VERSION.SDK_INT >= 33) {
+                ok = gatt.writeCharacteristic(txChar, part, type) == BluetoothGatt.GATT_SUCCESS;
+            } else {
+                txChar.setWriteType(type);
+                txChar.setValue(part);
+                ok = gatt.writeCharacteristic(txChar);
+            }
+            writing = ok;
+            if (!ok) {
+                queue.addFirst(part);           // GATT busy: try again shortly
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException ignored) {
+                    }
+                    synchronized (Ble.this) {
+                        writeNext();
+                    }
+                }).start();
+            }
+        }
+
+        @Override
+        void close() {
+            open = false;
+            if (gatt != null) {
+                try {
+                    gatt.disconnect();
+                    gatt.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+}
