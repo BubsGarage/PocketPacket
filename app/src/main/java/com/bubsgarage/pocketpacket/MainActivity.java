@@ -552,7 +552,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         rows.add(indent(14).add(aprsMode() ? "APRS station" : "Packet radio terminal", SUB));
         rows.add(indent(14).add(utcClock(), HOT));
         rows.add(indent(14).add(localClock(), SUB));
-        rows.add(indent(14).add(fit((call.isEmpty() ? "NO CALLSIGN" : call) + "  ·  v" + versionName(), 30), SUB));
+        rows.add(modeLine(indent(14), call.isEmpty() ? "NO CALLSIGN" : call, 30));
         rows.add(new TermView.Row());
         rows.add(new TermView.Row());
         banner(rows, "POCKET");
@@ -729,8 +729,21 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         rows.add(indent(10).add(" " + title + " ", HOT, true, true));
         rows.add(indent(10).add(fit(desc, COLS - 10), SUB));
         rows.add(indent(10).add(utcClock(), HOT));
-        rows.add(indent(10).add(fit((call.isEmpty() ? "POCKETPACKET" : call) + "  ·  v" + versionName(), COLS - 10), SUB));
+        rows.add(modeLine(indent(10), call.isEmpty() ? "POCKETPACKET" : call, COLS - 10));
         rows.add(new TermView.Row());
+    }
+
+    /** "KO6GVH  ·  [ PACKET MODE ]  v1.0" — the mode always shows, the version only if it fits. */
+    private TermView.Row modeLine(TermView.Row r, String call, int width) {
+        boolean aprs = aprsMode();
+        String badge = aprs ? " APRS MODE " : " PACKET MODE ";
+        String ver = "  v" + versionName();
+        String head = call + "  ·  ";
+        if (head.length() + badge.length() + ver.length() > width) head = call + " · ";   // tighter, keeps the version
+        if (head.length() + badge.length() > width) head = "";
+        r.add(head, SUB).add(badge, aprs ? LOGO1 : STN, true, true);
+        if (head.length() + badge.length() + ver.length() <= width) r.add(ver, DIM);
+        return r;
     }
 
     /** Wraps content rows (each at most W wide) in the double-line HRL frame. */

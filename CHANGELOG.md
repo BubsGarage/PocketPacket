@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+- Every screen's header shows a PACKET MODE or APRS MODE badge, so you always know which
+  mode you're in.
+
 ## 1.0.1
 - Monitor: NET/ROM routing broadcasts (NODES) from BPQ, JNOS and other nodes are decoded into a
   readable route list instead of garbled characters. Node-to-node NET/ROM traffic shows who's

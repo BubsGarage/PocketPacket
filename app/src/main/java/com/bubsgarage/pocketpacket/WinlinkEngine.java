@@ -31,7 +31,7 @@ import java.util.Locale;
  * Winlink CMS over the internet (telnet), using the mailbox on the phone.
  */
 public final class WinlinkEngine {
-    public static final String UA_NAME = "Pat";
+    public static final String UA_NAME = "PocketPacket";
     public static final String CMS_HOST = "server.winlink.org";
     public static final int CMS_PORT = 8772;
     public static final String CMS_PASSWORD = "CMSTelnet";    // the public telnet key, not your password
