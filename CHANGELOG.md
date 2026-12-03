@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+- Monitor: NET/ROM routing broadcasts (NODES) from BPQ, JNOS and other nodes are decoded into a
+  readable route list instead of garbled characters. Node-to-node NET/ROM traffic shows who's
+  talking and the text inside.
+- Monitor: other binary frames (compressed Winlink transfers, IP) show a one-line summary
+  instead of junk characters.
+
 ## 1.0 — first public release
 - First-run setup guide (also CONFIG 7).
 - Home screen order: MONITOR, TERMINAL, WINLINK, CONFIG, RADIO, HELP (APRS on top in APRS mode).

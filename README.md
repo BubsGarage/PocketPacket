@@ -77,6 +77,7 @@ java -cp build LinkTest        # AX.25 connected mode vs a simulated node, lossy
 java -cp build LinkTest stress # 200 random sessions at 25% loss
 java -cp build SessionTest     # terminal, node tracking, routes, BBS messages
 java -cp build KissTest        # KISS framing for Bluetooth TNCs
+java -cp build NetRomTest      # NET/ROM NODES and binary frames in the monitor
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 ```
@@ -92,6 +93,7 @@ java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 | `core/Ax25Link.java` | AX.25 2.0 connected mode (SABM/UA/DISC/DM, I/RR/RNR/REJ, timers, retries, digis) |
 | `core/TermSession.java`, `core/NodeTracker.java`, `core/ScriptRunner.java` | Terminal, where-am-I tracking, routes and BBS messages |
 | `core/Kiss.java` | KISS framing |
+| `core/NetRom.java` | NET/ROM routing broadcasts and node traffic, for the monitor |
 | `core/Aprs.java`, `core/AprsMessenger.java`, `core/AprsStations.java`, `core/SmartBeacon.java` | APRS |
 | `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |

@@ -124,8 +124,21 @@ public final class Ax25Frame {
         return sb.toString();
     }
 
-    /** Info field as printable text (CR becomes newline, other control chars become dots). */
+    /**
+     * Info field for the monitor: text with CR as newline and control characters as dots;
+     * NET/ROM routing and node traffic decoded; other binary data (IP, compressed Winlink
+     * transfers, ...) summarised instead of printed as junk.
+     */
     public String infoText() {
+        if (pid == NetRom.PID && info.length > 0) return NetRom.describe(this);
+        if (pid == 0xCC) return "[IP datagram, " + info.length + " bytes]";
+        if (pid == 0xCD) return "[ARP, " + info.length + " bytes]";
+        return printable(info);
+    }
+
+    /** Readable text, or a one-line summary if the bytes are mostly binary. */
+    public static String printable(byte[] info) {
+        if (isBinary(info)) return "[" + info.length + " bytes of binary data]";
         StringBuilder sb = new StringBuilder(info.length);
         for (byte b : info) {
             int c = b & 0xFF;
@@ -135,6 +148,20 @@ public final class Ax25Frame {
             else sb.append(new String(new byte[]{b}, StandardCharsets.ISO_8859_1));
         }
         return sb.toString();
+    }
+
+    /**
+     * True when more than 1 byte in 10 is a control code (other than CR, LF, tab) or in the
+     * 0x7F-0x9F range: real text, even with accented letters, almost never has those.
+     */
+    public static boolean isBinary(byte[] b) {
+        if (b.length < 8) return false;
+        int odd = 0;
+        for (byte x : b) {
+            int c = x & 0xFF;
+            if ((c < 0x20 && c != '\r' && c != '\n' && c != '\t') || (c >= 0x7F && c <= 0x9F)) odd++;
+        }
+        return odd * 10 > b.length;
     }
 
     public boolean involves(String call) {
