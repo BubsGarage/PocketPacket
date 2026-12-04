@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1
+- Update check: PocketPacket asks GitHub once a day (when the app opens) whether a newer release
+  is out, and shows an UPDATE banner on the home screen if so. CONFIG 8 checks now and opens the
+  update page (download the APK, release notes, or "Not now"); CONFIG 9 turns the daily check off.
+  It only reads the public release list and sends nothing about you or the phone.
+
 ## 1.0.2
 - Every screen's header shows a PACKET MODE or APRS MODE badge, so you always know which
   mode you're in.
