@@ -23,7 +23,7 @@ SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -oP 'SHA-256 digest: \K\S+
 [ "$SHA" = "$KEY_SHA" ] || { echo "APK is NOT signed with the release key ($SHA)"; exit 1; }
 echo "== Signature OK"
 
-OUT=$(mktemp -d)/PocketPacket.apk
+OUT=$(mktemp -d)/PocketPacket-$VER.apk
 cp "$APK" "$OUT"
 
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG"
