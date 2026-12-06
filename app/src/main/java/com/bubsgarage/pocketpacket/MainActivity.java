@@ -39,7 +39,6 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 
 import com.bubsgarage.pocketpacket.core.Aprs;
-import com.bubsgarage.pocketpacket.core.UpdateCheck;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
@@ -101,18 +100,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String DEFAULT_STATIONS = "# One per line:  CALL  [via DIGI,...]  [# note]\n";
 
     static final String GITHUB = "https://github.com/BubsGarage";
-    static final String REPO = "BubsGarage/PocketPacket";
-
-    // update check (GitHub releases)
-    static final String KEY_UPD_AUTO = "updAuto";       // check once a day when the app opens (default on)
-    static final String KEY_UPD_LAST = "updLast";       // when we last asked GitHub (ms)
-    static final String KEY_UPD_VER = "updVer";         // newest version GitHub has ("1.1")
-    static final String KEY_UPD_APK = "updApk";         // its APK download link
-    static final String KEY_UPD_PAGE = "updPage";       // its release page
-    static final String KEY_UPD_NOTES = "updNotes";     // its release notes
-    static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
-    private static final long UPD_EVERY = 24L * 3600 * 1000;
-    private boolean updChecking = false;
 
     private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5;
     private static final int COLS = TermView.COLS;
@@ -335,8 +322,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
-        if (prefs.getBoolean(KEY_UPD_AUTO, true)
-                && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
     }
 
     @Override
@@ -459,7 +444,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("wllog")) buildWlLog(rows, imgs);
         else if (screen.equals("setup")) buildSetup(rows, imgs);
         else if (screen.startsWith("help:")) buildHelp(rows, imgs, screen.substring(5));
-        else if (screen.equals("update")) buildUpdate(rows, imgs);
         else buildMain(rows, imgs);
         body.setTheme(theme, crt);
         body.setMinRows(0);
@@ -576,14 +560,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         banner(rows, "PACKET");
         rows.add(center("═══ by Hamer Radio Labs ═══", SUB, true));
         rows.add(new TermView.Row());
-        String upd = updateVersion();
-        if (!upd.isEmpty() && !upd.equals(prefs.getString(KEY_UPD_SKIP, ""))) {
-            TermView.Row ur = center("► UPDATE v" + upd + " READY · TAP ◄", ALERT, true);
-            ur.tap = c -> go("update");
-            ur.pressTok = SEC0;
-            rows.add(ur);
-            rows.add(new TermView.Row());
-        }
         // MODE: packet terminal or APRS station
         boolean aprsOn = aprsMode();
         String pk = aprsOn ? "  PACKET  " : "[ PACKET ]", ap = aprsOn ? "[  APRS  ]" : "   APRS   ";
@@ -728,14 +704,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         String tc = termCall();
         cf.add(item(s1, 6, "Terminal call", SEC0, tc.isEmpty() ? "none" : tc, tc.isEmpty() ? DIM : SUB, c -> editTermCall()));
         cf.add(item(s1, 7, "Setup guide", SEC0, null, HOT, c -> go("setup")));
-        String uv = updateVersion();
-        cf.add(item(s1, 8, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
-                uv.isEmpty() ? DIM : ALERT, c -> { if (updateVersion().isEmpty()) checkForUpdates(true); else go("update"); }));
-        boolean ua = prefs.getBoolean(KEY_UPD_AUTO, true);
-        cf.add(item(s1, 9, "Auto update check", SEC0, ua ? "[DAILY]" : "[OFF]", ua ? HOT : DIM, c -> {
-            prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
-            render(false);
-        }));
 
         section(rows, s1, 'C', "CONFIG", cf);
 
@@ -4114,96 +4082,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         } catch (Exception e) {
             showMessage(url, HOT);
         }
-    }
-
-    // ================================================================ updates
-
-    /** Newest version on GitHub if it's newer than this one, else "". */
-    private String updateVersion() {
-        String v = prefs.getString(KEY_UPD_VER, "");
-        return !v.isEmpty() && UpdateCheck.isNewer(v, versionName()) ? v : "";
-    }
-
-    /** Asks GitHub in the background. Manual checks report every result; daily ones stay quiet unless there's news. */
-    private void checkForUpdates(boolean manual) {
-        if (updChecking) return;
-        updChecking = true;
-        if (manual) { showMessage("Checking GitHub for updates…", HOT); render(false); }
-        final String ua = "PocketPacket/" + versionName() + " (Android)";
-        new Thread(() -> {
-            UpdateCheck.Release r = null;
-            String err = null;
-            try {
-                r = UpdateCheck.fetchLatest(REPO, ua);
-            } catch (Exception e) {
-                err = e.getMessage() == null ? "no internet?" : e.getMessage();
-            }
-            final UpdateCheck.Release rel = r;
-            final String error = err;
-            runOnUiThread(() -> {
-                updChecking = false;
-                if (isFinishing() || isDestroyed()) return;
-                if (rel != null) {
-                    boolean wasNew = !updateVersion().equals(rel.version) || updateVersion().isEmpty();
-                    prefs.edit().putLong(KEY_UPD_LAST, System.currentTimeMillis())
-                            .putString(KEY_UPD_VER, rel.version).putString(KEY_UPD_APK, rel.apkUrl)
-                            .putString(KEY_UPD_PAGE, rel.page).putString(KEY_UPD_NOTES, rel.notes).apply();
-                    if (!updateVersion().isEmpty()) {
-                        if (manual || wasNew) showMessage("PocketPacket v" + rel.version + " is out: CONFIG 8", ALERT);
-                        if (manual && !screen.equals("update")) { go("update"); return; }
-                    } else if (manual) {
-                        showMessage("You're up to date (v" + versionName() + ")", HOT);
-                    }
-                } else if (manual) {
-                    showMessage("Couldn't check: " + error, ALERT);
-                }
-                if (!booting) render(false);
-            });
-        }, "update-check").start();
-    }
-
-    private void buildUpdate(List<TermView.Row> rows, List<TermView.Img> imgs) {
-        String v = updateVersion();
-        pageHeader(rows, imgs, "UPDATE", v.isEmpty() ? "You have the newest version"
-                : "v" + v + " is out · you have v" + versionName());
-        List<TermView.Row> c = new ArrayList<>();
-        c.add(new TermView.Row().noPress());
-        if (v.isEmpty()) {
-            c.add(new TermView.Row().add("PocketPacket v" + versionName() + " is the latest release.", SEC0).noPress());
-            c.add(new TermView.Row().noPress());
-            c.add(button("Check again", HOT, () -> checkForUpdates(true)));
-        } else {
-            final String apk = prefs.getString(KEY_UPD_APK, ""), page = prefs.getString(KEY_UPD_PAGE, "");
-            if (!apk.isEmpty()) c.add(button("Download v" + v + " APK", HOT, () -> {
-                showMessage("When it's downloaded, open it and tap Update", HOT);
-                openUrl(apk);
-            }));
-            c.add(button("Release page on GitHub", SEC0, () -> openUrl(page.isEmpty()
-                    ? "https://github.com/" + REPO + "/releases/latest" : page)));
-            final String ver = v;
-            c.add(button("Not now", DIM, () -> {
-                prefs.edit().putString(KEY_UPD_SKIP, ver).apply();
-                onBackPressed();
-            }));
-            c.add(new TermView.Row().noPress());
-            addWrapped(c, "Your settings, stations and mail stay put: the new version installs over this one.",
-                    "· ", HOT, SUB, false);
-            String notes = prefs.getString(KEY_UPD_NOTES, "");
-            if (!notes.isEmpty()) {
-                c.add(new TermView.Row().noPress());
-                c.add(new TermView.Row().add("WHAT'S NEW", HOT, true).noPress());
-                for (String l : notes.split("\n")) {
-                    l = l.replace("**", "").replace("`", "").trim();
-                    if (l.isEmpty()) continue;
-                    if (l.startsWith("#")) c.add(new TermView.Row().add(fit(l.replaceAll("^#+\\s*", ""), W), SUB, true).noPress());
-                    else if (l.startsWith("- ") || l.startsWith("* ")) addWrapped(c, l.substring(2), "· ", HOT, SEC0, false);
-                    else for (String w : wrap(l, W)) c.add(new TermView.Row().add(w, SEC0).noPress());
-                }
-            }
-        }
-        c.add(new TermView.Row().noPress());
-        for (TermView.Row r : c) if (r.tap == null) r.noPress();
-        frame(rows, c);
     }
 
     // ================================================================ small helpers
