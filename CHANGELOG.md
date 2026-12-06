@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- New app icon design.
+
 ## 1.1.1
 - New app icon: the HRL badge now says PP.
 
