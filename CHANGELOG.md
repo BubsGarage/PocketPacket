@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2
+- Updates download and install inside the app. The Update page (CONFIG 8) now has
+  "Download & install", shows progress, checks the file is a newer PocketPacket, and opens
+  Android's installer, so it no longer depends on the browser's download page. The first
+  time, Android asks you to allow PocketPacket to install apps. If a download fails, you can
+  still download it in the browser.
+
 ## 1.1.2
 - New app icon design.
 
