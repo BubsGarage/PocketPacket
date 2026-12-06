@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Test release for the in-app updater. No other changes.
+
 ## 1.2
 - Updates download and install inside the app. The Update page (CONFIG 8) now has
   "Download & install", shows progress, checks the file is a newer PocketPacket, and opens
