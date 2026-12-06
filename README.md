@@ -39,6 +39,16 @@ Download the APK from the [latest release](https://github.com/BubsGarage/PocketP
 open it on the phone and allow installing from that source. The first time you open PocketPacket,
 a setup guide walks you through your call sign, radio link, permissions and battery settings.
 
+### Staying up to date
+
+PocketPacket checks this repo's releases once a day and shows an **UPDATE** banner when a new
+version is out (CONFIG 8 checks right away; CONFIG 9 turns the daily check off). Tap it, download
+the APK and open it: it installs over the old version and keeps your settings, stations and mail.
+
+You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch
+`https://github.com/BubsGarage/PocketPacket` for you, or click **Watch → Custom → Releases** on
+GitHub to get an email for each release.
+
 ## Quick start
 
 1. Plug the DigiRig into the phone and the radio. Tune to your local packet node's frequency
@@ -80,6 +90,7 @@ java -cp build KissTest        # KISS framing for Bluetooth TNCs
 java -cp build NetRomTest      # NET/ROM NODES and binary frames in the monitor
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
+java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
 
 ## How it's built
