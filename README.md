@@ -27,11 +27,28 @@ A **Hamer Radio Labs** project, from Bub's Garage.
 - An amateur radio licence. PocketPacket transmits, so a call sign is required.
 - An Android phone, Android 8.0 or newer, with USB-C (USB host).
 - A 2 m (or 70 cm) FM radio. A handheld is fine.
-- A [DigiRig Mobile](https://digirig.net) and the audio/PTT cable for your radio. **Or** a radio
-  or TNC with Bluetooth KISS.
+- A [DigiRig Mobile](https://digirig.net) and the audio/PTT cable for your radio. **Or** a BTECH
+  APRS cable (or similar phone-to-radio audio cable) using the radio's VOX. **Or** a radio or TNC
+  with Bluetooth KISS.
 
-Radio settings: **squelch 0** (fully open) and **VOX off**. PocketPacket keys the radio through the
-DigiRig's PTT line.
+Radio settings with a DigiRig: **squelch 0** (fully open) and **VOX off**. PocketPacket keys the
+radio through the DigiRig's PTT line.
+
+### Using a BTECH cable instead of a DigiRig
+
+Users have this working with a BTECH APRS cable, which has no PTT wire, so the radio keys itself:
+
+1. In PocketPacket, set **RADIO 1 (PTT)** to **radio VOX**. Leave **RADIO 8 (Radio link)** on
+   DigiRig: with no DigiRig plugged in, the app uses the phone's headset jack (or a USB-C
+   headphone adapter).
+2. On the radio, turn **VOX on** at a low level (**2** worked) with the shortest VOX delay.
+3. Set **squelch low, around 4**, not 0. With a VOX cable, squelch 0 can hold the radio keyed.
+4. Raise **RADIO 2 (TX delay)** to about **600 ms** so VOX keys up before the data starts.
+5. Use **RADIO 6 (Send test packet)** to check that the radio keys, sends and drops back to receive.
+
+APRS works well this way. Node, BBS and Winlink sessions are slower because VOX holds the radio on
+the air briefly after each packet. If one radio stays keyed no matter what, try another: some radios
+don't get along with these cables.
 
 ## Install
 

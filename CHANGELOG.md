@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+- Help and README: how to use a BTECH APRS cable (radio VOX, no DigiRig) instead of a DigiRig,
+  from a user who has it working: VOX level 2, squelch around 4, longer TX delay.
+
 ## 1.2.1
 - Test release for the in-app updater. No other changes.
 
