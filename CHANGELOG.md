@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3
+- The MODE control on the home screen is now a slide switch: PACKET on the left, APRS on the right.
+  Tap it to flip.
+- Switching modes pops up a reminder to retune the radio (144.390 for APRS, your node's frequency
+  for packet), with a button to switch back if it was a mistake.
+- Terminal: a CLEAR button on the line under the status clears the screen. Session logs still keep
+  everything.
+
 ## 1.2.2
 - Help and README: how to use a BTECH APRS cable (radio VOX, no DigiRig) instead of a DigiRig,
   from a user who has it working: VOX level 2, squelch around 4, longer TX delay.

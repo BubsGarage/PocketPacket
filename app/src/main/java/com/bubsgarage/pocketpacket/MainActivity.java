@@ -608,17 +608,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             rows.add(ur);
             rows.add(new TermView.Row());
         }
-        // MODE: packet terminal or APRS station
-        boolean aprsOn = aprsMode();
-        String pk = aprsOn ? "  PACKET  " : "[ PACKET ]", ap = aprsOn ? "[  APRS  ]" : "   APRS   ";
-        String modeLine = "MODE  " + pk + "  " + ap;
-        TermView.Row mr = new TermView.Row().add(spaces((COLS - modeLine.length()) / 2), SEC0)
-                .add("MODE  ", SUB, true).add(pk, aprsOn ? DIM : HOT, true, !aprsOn)
-                .add("  ", SEC0).add(ap, aprsOn ? HOT : DIM, true, aprsOn);
-        mr.tap = c -> toggleMode();
-        mr.pressTok = SEC0;
-        rows.add(mr);
+        // MODE: a slide switch, packet terminal (left) or APRS station (right)
+        addModeSwitch(rows);
         rows.add(new TermView.Row());
+        boolean aprsOn = aprsMode();
 
         // STATUS panel
         List<TermView.Row> st = new ArrayList<>();
@@ -1488,7 +1481,15 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             int n = lk.unacked();
             c.add(new TermView.Row().add("  " + n + " frame" + (n == 1 ? "" : "s") + " waiting for an ack", DIM).noPress());
         }
-        c.add(new TermView.Row().add(rep('─', W), FRAME, false).noPress());
+        TermView.Row sep = new TermView.Row().add(rep('─', W - 11) + " ", FRAME, false)
+                .add("[ CLEAR ]", SUB).add(" ─", FRAME, false);
+        sep.tap = cl -> {
+            PacketMonitor.get().session().clear();
+            showMessage("Screen cleared (session logs keep everything)", DIM);
+            render(false);
+        };
+        sep.pressTok = SEC0;
+        c.add(sep);
 
         List<TermSession.Line> lines = m.session().view(W, 600);
         if (lines.isEmpty()) {
@@ -2850,7 +2851,33 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         return AprsEngine.locationPermitted(this);
     }
 
+    /** The MODE switch: PACKET ◄ [knob] ► APRS, three rows tall; tap any row to flip it. */
+    private void addModeSwitch(List<TermView.Row> rows) {
+        boolean aprsOn = aprsMode();
+        int on = aprsOn ? LOGO1 : STN;                  // same colours as the header's mode badge
+        final int track = 14, knob = 6;
+        int left = (COLS - (6 + 4 + track + 2 + 4 + 4)) / 2;
+        String pad = spaces(left + 6 + 4);
+        rows.add(center("MODE  ·  tap to switch", DIM, false).noPress());
+        TermView.Row top = new TermView.Row().add(pad, SEC0).add("╭" + rep('─', track) + "╮", on);
+        TermView.Row mid = new TermView.Row().add(spaces(left), SEC0)
+                .add("PACKET", aprsOn ? DIM : STN, true, false).add(spaces(4), SEC0).add("│", on);
+        if (aprsOn) mid.add(rep('─', track - knob - 1) + " ", DIM, false).add(rep('█', knob), on);
+        else mid.add(rep('█', knob), on).add(" " + rep('─', track - knob - 1), DIM, false);
+        mid.add("│", on).add(spaces(4), SEC0).add("APRS", aprsOn ? LOGO1 : DIM, true, false);
+        TermView.Row bot = new TermView.Row().add(pad, SEC0).add("╰" + rep('─', track) + "╯", on);
+        for (TermView.Row r : new TermView.Row[]{top, mid, bot}) {
+            r.tap = c -> toggleMode();
+            r.pressTok = SEC0;
+            rows.add(r);
+        }
+    }
+
     private void toggleMode() {
+        toggleMode(true);
+    }
+
+    private void toggleMode(boolean remind) {
         boolean aprs = !aprsMode();
         prefs.edit().putString(KEY_MODE, aprs ? "aprs" : "packet").apply();
         applyAprsSettings();
@@ -2862,6 +2889,89 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (PacketMonitor.get().isRunning()) MonitorService.start(this);
         render(true);
         showMessage(aprs ? "APRS mode. Tune the radio to 144.390" : "Packet mode. Tune the radio to your node (145.050)", HOT);
+        if (remind) frequencyReminder(aprs);
+    }
+
+    /** A pop-up that's hard to miss: the radio has to be retuned after switching modes. */
+    private void frequencyReminder(boolean aprs) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+        int p = dp(8);
+        box.setPadding(p, p, p, p);
+
+        final int inner = COLS - 4;
+        List<TermView.Row> tr = new ArrayList<>();
+        tr.add(new TermView.Row().add("╔" + rep('═', COLS - 2) + "╗", ALERT));
+        List<TermView.Row> body = new ArrayList<>();
+        body.add(new TermView.Row());
+        body.add(boxCenter(" ▲ CHANGE THE RADIO FREQUENCY ▲ ", ALERT, true, inner));
+        body.add(new TermView.Row());
+        String badge = aprs ? " APRS MODE " : " PACKET MODE ";
+        String lead = "You're now in ";
+        int lpad = Math.max(0, (inner - lead.length() - badge.length()) / 2);
+        body.add(new TermView.Row().add(spaces(lpad), SEC0).add(lead, SEC0)
+                .add(badge, aprs ? LOGO1 : STN, true, true));
+        body.add(new TermView.Row());
+        body.add(boxCenter("Tune your radio to", SUB, false, inner));
+        body.add(boxCenter(aprs ? " 144.390 MHz " : " YOUR NODE'S FREQUENCY ", HOT, true, inner));
+        body.add(new TermView.Row());
+        String why = aprs
+                ? "That's the North American APRS frequency. Beacons and messages go out on whatever "
+                  + "the radio is tuned to."
+                : "Most packet nodes are between 145.010 and 145.090 (145.050 is common). The terminal "
+                  + "and Winlink use whatever the radio is tuned to.";
+        for (String w : wrap(why, inner)) body.add(new TermView.Row().add(w, SEC0, false));
+        body.add(new TermView.Row());
+        for (TermView.Row c : body) {
+            TermView.Row r = new TermView.Row().add("║ ", ALERT);
+            r.spans.addAll(c.spans);
+            r.add(spaces(Math.max(0, inner - c.length())), SEC0).add(" ║", ALERT);
+            tr.add(r.noPress());
+        }
+        tr.add(new TermView.Row().add("╚" + rep('═', COLS - 2) + "╝", ALERT));
+        TermView top = new TermView(this, regular, bold);
+        top.setTheme(theme, false);
+        top.setContent(tr, null);
+        box.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TermView buttons = new TermView(this, regular, bold);
+        List<TermView.Row> br = new ArrayList<>();
+        br.add(new TermView.Row().noPress());
+        TermView.Row ok = new TermView.Row().add(" ► ", HOT)
+                .add(aprs ? "[ DONE: RADIO IS ON 144.390 ]" : "[ DONE: RADIO IS ON MY NODE ]", HOT);
+        ok.tap = c -> d.dismiss();
+        TermView.Row back = new TermView.Row().add(" ► ", HOT)
+                .add("[ OOPS, SWITCH BACK TO " + (aprs ? "PACKET" : "APRS") + " ]", DIM);
+        back.tap = c -> {
+            d.dismiss();
+            toggleMode(false);
+        };
+        br.add(ok);
+        br.add(back);
+        buttons.setTheme(theme, false);
+        buttons.setContent(br, null);
+        box.addView(buttons);
+
+        d.setContentView(box);
+        Window win = d.getWindow();
+        if (win != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.BLACK);
+            bg.setStroke(dp(3), theme.color(ALERT));
+            win.setBackgroundDrawable(bg);
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
+    private static TermView.Row boxCenter(String text, int tok, boolean inv, int width) {
+        String t = fit(text, width);
+        return new TermView.Row().add(spaces(Math.max(0, (width - t.length()) / 2)), SEC0).add(t, tok, true, inv);
     }
 
     private String ago(long seconds) {
