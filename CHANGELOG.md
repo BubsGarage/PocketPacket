@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4
+- Stations heard (packet): who's on the channel, with node aliases (from NODES broadcasts), BBS,
+  RMS and digi labels, heard direct or via a digi, how long ago and how many frames. In the
+  terminal, the HEARD quick key (in place of HELP) or /j prints it; /j 6h or /j all picks another
+  time window. MONITOR 4 has the full list with a time window setting (15 min, 1 h, 6 h, 24 h, all):
+  tap a station to connect (through the same digi if needed) or save it. Kept for 24 hours.
+- AIOC (All-In-One Cable) PTT: PocketPacket keys an AIOC on its serial port (DTR on, RTS off).
+  RADIO 1 shows AIOC DTR when one is plugged in. Its sound card already worked.
+- The terminal's channel monitor now starts ON. MON or /m still turns it off.
+- Help and README: setting up a BTECH UV-PRO as a Bluetooth TNC (KISS on, Digital Mode and
+  location sharing off, close the BTECH app), and the AIOC.
+
 ## 1.3
 - The MODE control on the home screen is now a slide switch: PACKET on the left, APRS on the right.
   Tap it to flip.

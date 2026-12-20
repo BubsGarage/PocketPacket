@@ -21,6 +21,7 @@ import com.bubsgarage.pocketpacket.core.Aprs;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
 import com.bubsgarage.pocketpacket.core.Ax25Link;
 import com.bubsgarage.pocketpacket.core.ByteStream;
+import com.bubsgarage.pocketpacket.core.HeardList;
 import com.bubsgarage.pocketpacket.core.Kiss;
 import com.bubsgarage.pocketpacket.core.NodeTracker;
 import com.bubsgarage.pocketpacket.core.ScriptRunner;
@@ -101,6 +102,10 @@ public final class PacketMonitor {
 
     // ---- terminal
     private final TermSession session = new TermSession();
+    /** Stations heard on the channel (HEARD list); saved to heard.txt between runs. */
+    final HeardList heard = new HeardList();
+    private boolean heardLoaded = false;
+    private long heardSavedAt = 0;
     private final NodeTracker tracker = new NodeTracker();
     private final StringBuilder rxLine = new StringBuilder();
     private final ScriptRunner runner;
@@ -117,7 +122,7 @@ public final class PacketMonitor {
     private final Ax25Link link;
     private Transmitter tx;
     private volatile AfskDemodulator demod;
-    private volatile boolean termMonitor;
+    private volatile boolean termMonitor = true;      // channel monitor in the terminal starts on (MON or /m turns it off)
     private volatile long connectedSince;
     private volatile String[] via = new String[0];
     // ---- own-echo filter: the DigiRig cable feeds some of our transmit audio back into receive
@@ -538,6 +543,7 @@ public final class PacketMonitor {
     public synchronized void configure(Context c, int txDelayMs, int txTailMs, int levelPercent, boolean rtsPtt,
                                        String rxSrc) {
         appCtx = c.getApplicationContext();
+        loadHeard();
         if (log == null) {
             log = new SessionLog(appCtx);
             session.setSink(log::line);
@@ -1000,6 +1006,10 @@ public final class PacketMonitor {
             return;
         }
         Ax25Frame f = Ax25Frame.parse(bytes);
+        if (f != null) {
+            heard.heard(f, System.currentTimeMillis());
+            saveHeard(false);
+        }
         boolean ours = f != null && link.onFrame(f);
         if (!ours && f != null) aprs.onFrame(f);
         if (termMonitor && !ours && f != null) {
@@ -1011,6 +1021,43 @@ public final class PacketMonitor {
             notifyTerminal();
         }
         logFrame(bytes, false);
+    }
+
+    private File heardFile() {
+        return appCtx == null ? null : new File(appCtx.getFilesDir(), "heard.txt");
+    }
+
+    private synchronized void loadHeard() {
+        if (heardLoaded || appCtx == null) return;
+        heardLoaded = true;
+        File f = heardFile();
+        if (f == null || !f.exists()) return;
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            heard.load(new String(b, java.nio.charset.StandardCharsets.UTF_8), System.currentTimeMillis());
+        } catch (IOException | RuntimeException ignored) {
+            // start with an empty list
+        }
+    }
+
+    /** Saves the HEARD list, at most once a minute unless forced. */
+    void saveHeard(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - heardSavedAt < 60_000L) return;
+        heardSavedAt = now;
+        File f = heardFile();
+        if (f == null) return;
+        final String text = heard.save(now);
+        new Thread(() -> {
+            try {
+                File tmp = new File(f.getPath() + ".tmp");
+                java.nio.file.Files.write(tmp.toPath(), text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(f);
+            } catch (IOException | RuntimeException ignored) {
+                // not worth bothering anyone about
+            }
+        }, "heard-save").start();
     }
 
     private void logFrame(byte[] bytes, boolean sent) {

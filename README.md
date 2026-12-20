@@ -19,7 +19,10 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   [APRS2TAK](https://github.com/BubsGarage/APRS2TAK) so they show up in ATAK.
 - **Winlink**: radio email through an RMS gateway over packet, or through the Winlink server over
   the internet. Inbox, outbox, reply, forward, attachments saved to Downloads, secure login.
-- **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig.
+- **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
+  labels. Tap one to connect. HEARD or `/j` in the terminal.
+- **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
+  including the BTECH UV-PRO.
 - Runs in the background with the screen off. 14 colour themes, built-in help and a system check.
 
 ## What you need
@@ -27,12 +30,28 @@ A **Hamer Radio Labs** project, from Bub's Garage.
 - An amateur radio licence. PocketPacket transmits, so a call sign is required.
 - An Android phone, Android 8.0 or newer, with USB-C (USB host).
 - A 2 m (or 70 cm) FM radio. A handheld is fine.
-- A [DigiRig Mobile](https://digirig.net) and the audio/PTT cable for your radio. **Or** a BTECH
+- A [DigiRig Mobile](https://digirig.net) and the audio/PTT cable for your radio. **Or** an
+  [AIOC](https://github.com/skuep/AIOC) (All-In-One Cable), which works the same way. **Or** a BTECH
   APRS cable (or similar phone-to-radio audio cable) using the radio's VOX. **Or** a radio or TNC
   with Bluetooth KISS.
 
 Radio settings with a DigiRig: **squelch 0** (fully open) and **VOX off**. PocketPacket keys the
 radio through the DigiRig's PTT line.
+
+### Using an AIOC (All-In-One Cable)
+
+Plug the AIOC into the phone and the radio. PocketPacket uses its sound card and keys the radio on
+the AIOC's serial port (DTR on, RTS off, as AIOC firmware 1.2+ expects). **RADIO 1 (PTT)** shows
+**AIOC DTR** when it's plugged in; allow USB access when Android asks. Radio settings are the same
+as a DigiRig: squelch 0, VOX off.
+
+### Using a BTECH UV-PRO as a Bluetooth TNC
+
+1. On the radio, turn on **General Settings → KISS TNC** and leave **Digital Mode** off.
+2. Fully close the BTECH UV Programmer app (Force stop). The radio talks to one app at a time.
+3. Turn off the radio's own location sharing, and keep the packet frequency on the main channel.
+   Otherwise the radio may transmit on the APRS frequency.
+4. In PocketPacket: **RADIO 8** → Bluetooth TNC, **RADIO 9** → pick the radio.
 
 ### Using a BTECH cable instead of a DigiRig
 
@@ -105,6 +124,7 @@ java -cp build LinkTest stress # 200 random sessions at 25% loss
 java -cp build SessionTest     # terminal, node tracking, routes, BBS messages
 java -cp build KissTest        # KISS framing for Bluetooth TNCs
 java -cp build NetRomTest      # NET/ROM NODES and binary frames in the monitor
+java -cp build HeardTest       # stations heard: direct/via, node/RMS/digi labels, save/load
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 java -cp build UpdateTest      # GitHub release parsing and version compare
@@ -125,7 +145,7 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/Aprs.java`, `core/AprsMessenger.java`, `core/AprsStations.java`, `core/SmartBeacon.java` | APRS |
 | `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
-| `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, DigiRig PTT (CP2102 RTS, no library) |
+| `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |
 | `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
 | `AprsEngine.java`, `WinlinkEngine.java` | GPS beacons and APRS2TAK sharing; Winlink over radio or internet |
 | `MainActivity.java`, `HelpText.java` | All screens and help pages, drawn on the HRL character grid |

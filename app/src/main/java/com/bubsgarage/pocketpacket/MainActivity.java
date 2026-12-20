@@ -45,6 +45,7 @@ import com.bubsgarage.pocketpacket.core.UpdateDownload;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
+import com.bubsgarage.pocketpacket.core.HeardList;
 import com.bubsgarage.pocketpacket.core.Lzhuf;
 import com.bubsgarage.pocketpacket.core.WlMailbox;
 import com.bubsgarage.pocketpacket.core.WlMessage;
@@ -57,8 +58,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -94,6 +97,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String KEY_RXSRC = "rxSource";
     static final int[] TXTAIL_STEPS = {20, 30, 40, 60, 80, 100, 150, 200};
     static final String KEY_STATIONS = "stations";
+    static final String KEY_HEARD_WIN = "heardWindow";   // HEARD list time window, ms (0 = all kept)
+    private static final long[] HEARD_WINDOWS = {15 * 60_000L, 3600_000L, 6 * 3600_000L, 24 * 3600_000L, 0};
     static final String KEY_ROUTES = "routes";
     static final String KEY_LINK = "link";          // "digirig" or "bt"
     static final String KEY_BTADDR = "btAddr";
@@ -324,6 +329,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 else if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg")) {
                     render(false);
                 }
+                else if (screen.equals("heard") || screen.startsWith("heardst:")) {
+                    render(false);
+                }
                 else if (screen.equals("wllog") && wl().busy()) {
                     boolean atBottom = isAtBottom();
                     render(false);
@@ -366,6 +374,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     @Override
     protected void onPause() {
         PacketMonitor.get().setListener(null);
+        PacketMonitor.get().saveHeard(true);
         wl().setListener(null);
         try {
             unregisterReceiver(usbReceiver);
@@ -469,6 +478,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("check")) buildCheck(rows, imgs);
         else if (screen.equals("term")) buildTerm(rows, imgs);
         else if (screen.equals("stations")) buildStations(rows, imgs);
+        else if (screen.equals("heard")) buildHeard(rows, imgs);
+        else if (screen.startsWith("heardst:")) buildHeardStation(rows, imgs, screen.substring(8));
         else if (screen.equals("routes")) buildRoutes(rows, imgs);
         else if (screen.equals("btpick")) buildBtPick(rows, imgs);
         else if (screen.equals("logs")) buildLogs(rows, imgs);
@@ -687,6 +698,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         mo.add(item(s0, 1, "Monitor", SEC0, run ? "[RUNNING]" : "[OFF]", run ? HOT : DIM, c -> toggleMonitor()));
         mo.add(item(s0, 2, "Packet log", SEC0, "[" + hist.size() + "]", HOT, c -> go("log")));
         mo.add(item(s0, 3, "Clear log", SEC0, null, HOT, c -> clearLog()));
+        int nh = heardList(heardWindow()).size();
+        mo.add(item(s0, 4, "Stations heard", SEC0, "[" + nh + "]", HOT, c -> go("heard")));
         section(rows, s0, 'M', "MONITOR", mo);
 
         // [T] TERMINAL
@@ -707,7 +720,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         final boolean bt = btLink();
         TermView.Tap digiOnly = c -> showMessage("That's a DigiRig setting. The Bluetooth TNC does this itself", DIM);
         if (bt) rd.add(item(sR, 1, "PTT", SEC0, "TNC", DIM, digiOnly));
-        else rd.add(item(sR, 1, "PTT", SEC0, rts ? "DigiRig RTS" : "radio VOX", SUB, c -> togglePtt()));
+        else rd.add(item(sR, 1, "PTT", SEC0, rts ? usbPttLabel() : "radio VOX", SUB, c -> togglePtt()));
         final String dTag = "◄ " + prefs.getInt(KEY_TXDELAY, 300) + "ms ►";
         rd.add(item(sR, 2, "TX delay", SEC0, dTag, HOT, c -> stepTap(c, dTag, "delay")));
         final String tTag = "◄ " + prefs.getInt(KEY_TXTAIL, 40) + "ms ►";
@@ -897,7 +910,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     /** Commands the terminal handles itself; any other /command goes to the station. */
     private static final String[] OUR_CMDS = {"/c", "/connect", "/d", "/disc", "/disconnect", "/b", "/bye",
-            "/s", "/stations", "/m", "/mon", "/monitor", "/call", "/clear", "/cls", "/h", "/help", "/?",
+            "/s", "/stations", "/m", "/mon", "/monitor", "/j", "/heard", "/call", "/clear", "/cls", "/h", "/help", "/?",
             "/r", "/route", "/routes", "/stop", "/msg", "/logs"};
 
     private static final String[] TERM_HELP = {
@@ -912,6 +925,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             "  /msg             write a BBS message",
             "  /logs            saved session logs",
             "  /m               channel monitor on/off",
+            "  /j  [15m|1h|6h|all]  stations heard",
             "  /call CALL-SSID  this terminal's call",
             "  /clear           clear the screen",
             "Any other /command (like /ex) goes to the",
@@ -1069,7 +1083,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     /** Quick keys change with the situation; tap by column. */
-    private static final String[] QUICK_IDLE = {"CONN", "ROUTES", "STATIONS", "▲", "MON", "HELP"};
+    private static final String[] QUICK_IDLE = {"CONN", "ROUTES", "STATIONS", "▲", "MON", "HEARD"};
     private static final String[] QUICK_CONNECTED = {"BYE", "?", "/EX", "▲", "▼", "MSG", "DISC"};
     private static final String[] QUICK_SCRIPT = {"STOP", "▲", "▼", "MON", "DISC"};
 
@@ -1093,7 +1107,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         TermView.Row r = new TermView.Row();
         int total = 0;
         for (String q : QUICK) total += q.length() + 3;
-        int pad = Math.max(0, (COLS - total + 1) / 2);
+        total -= 1;                                   // no space after the last key
+        int pad = Math.max(0, (COLS - total) / 2);
         r.add(spaces(pad), SEC0);
         final int[] starts = new int[QUICK.length + 1];
         int col = pad;
@@ -1101,7 +1116,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             starts[i] = col;
             boolean lit = (QUICK[i].equals("MON") && m.termMonitor())
                     || QUICK[i].equals("STOP") || (QUICK[i].equals("DISC") && !lk.isIdle());
-            r.add("[", DIM).add(QUICK[i], lit ? HOT : SEC0, true).add("] ", DIM);
+            r.add("[", DIM).add(QUICK[i], lit ? HOT : SEC0, true).add(i == QUICK.length - 1 ? "]" : "] ", DIM);
             col += QUICK[i].length() + 3;
         }
         starts[QUICK.length] = col;
@@ -1274,6 +1289,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "STATIONS": go("stations"); break;
             case "MON": command("/m"); break;
             case "HELP": command("/help"); break;
+            case "HEARD": command("/j"); break;
             default: break;
         }
     }
@@ -1410,6 +1426,19 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "/logs":
                 go("logs");
                 return;
+            case "/j": case "/heard": {
+                long win = heardWindow();
+                if (!rest.isEmpty()) {
+                    long w2 = HeardList.parseWindow(rest);
+                    if (w2 < 0) {
+                        ses.add("Use a time like  /j 15m  /j 6h  or  /j all", TermSession.Kind.ERR);
+                        break;
+                    }
+                    win = w2;
+                }
+                printHeard(ses, win);
+                break;
+            }
             case "/clear": case "/cls":
                 ses.clear();
                 break;
@@ -1422,6 +1451,154 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         }
         render(false);
         scrollToBottom();
+    }
+
+    // ---------------------------------------------------------------- stations heard (packet)
+
+    private long heardWindow() {
+        return prefs.getLong(KEY_HEARD_WIN, 3600_000L);
+    }
+
+    /** Our own calls, left out of the HEARD list. */
+    private Set<String> ownCalls() {
+        Set<String> own = new HashSet<>();
+        String t = termCall(), a = aprsCall();
+        if (!t.isEmpty()) own.add(t.toUpperCase(Locale.US));
+        if (!a.isEmpty()) own.add(a.toUpperCase(Locale.US));
+        return own;
+    }
+
+    private List<HeardList.Station> heardList(long win) {
+        return PacketMonitor.get().heard.list(win, System.currentTimeMillis(), ownCalls());
+    }
+
+    /** One line of the HEARD list:  CALL  age  count×  what / via DIGI  (fits the terminal's 40 columns) */
+    private static String heardLine(HeardList.Station s, long now) {
+        String tail = s.what();
+        if (!s.direct) tail = (tail.isEmpty() ? "" : tail + " ") + "via " + s.via;
+        else if (tail.isEmpty()) tail = "direct";
+        String n = s.count > 9999 ? "9999+" : s.count + "×";
+        return pad(s.call, 10) + pad(HeardList.age(now - s.last), 5) + pad(n, 6) + fit(tail, W - 21);
+    }
+
+    /** /j and the HEARD key: the list printed into the terminal. */
+    private void printHeard(TermSession ses, long win) {
+        long now = System.currentTimeMillis();
+        List<HeardList.Station> list = heardList(win);
+        ses.add("HEARD (" + (win > 0 ? "last " + HeardList.windowLabel(win) : "last 24 h")
+                + ", " + list.size() + " station" + (list.size() == 1 ? "" : "s") + ")", TermSession.Kind.SYS);
+        if (!list.isEmpty()) ses.add(pad("CALL", 10) + pad("LAST", 5) + pad("HEARD", 6) + "WHAT / PATH", TermSession.Kind.SYS);
+        if (list.isEmpty()) {
+            ses.add(PacketMonitor.get().isRunning() ? "  Nothing heard yet in that time."
+                    : "  Nothing heard yet. Start the monitor (MONITOR 1) or connect.", TermSession.Kind.SYS);
+            return;
+        }
+        int shown = 0;
+        for (HeardList.Station st : list) {
+            ses.add(heardLine(st, now), TermSession.Kind.SYS);
+            if (++shown >= 30) {
+                ses.add("  ... and " + (list.size() - shown) + " more: MONITOR 4 shows them all", TermSession.Kind.SYS);
+                break;
+            }
+        }
+    }
+
+    private void buildHeard(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        long win = heardWindow();
+        long now = System.currentTimeMillis();
+        List<HeardList.Station> list = heardList(win);
+        pageHeader(rows, imgs, "STATIONS HEARD", "On the channel · tap one to connect");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final String wTag = "◄ " + HeardList.windowLabel(win) + " ►";
+        TermView.Row wr = new TermView.Row().add(" ► ", HOT).add("Time window  ", SEC0).add(wTag, HOT);
+        wr.tap = col -> {
+            int i = 0;
+            for (int k = 0; k < HEARD_WINDOWS.length; k++) if (HEARD_WINDOWS[k] == win) i = k;
+            boolean back = col < 2 + 3 + 13 + wTag.length() / 2;     // tap on the ◄ half steps back
+            i = (i + (back ? HEARD_WINDOWS.length - 1 : 1)) % HEARD_WINDOWS.length;
+            prefs.edit().putLong(KEY_HEARD_WIN, HEARD_WINDOWS[i]).apply();
+            render(false);
+        };
+        wr.pressTok = SEC0;
+        c.add(wr);
+        c.add(new TermView.Row().noPress());
+        if (list.isEmpty()) {
+            c.add(new TermView.Row().add(PacketMonitor.get().isRunning()
+                    ? "Listening. Nothing heard in this time window." : "Nothing heard yet. Start the monitor (MONITOR 1).",
+                    DIM).noPress());
+        }
+        for (final HeardList.Station st : list) {
+            String what = st.what();
+            TermView.Row r1 = new TermView.Row().add(pad(st.call, 10), STN, true)
+                    .add(pad(fit(what, 14), 15), SUB, false)
+                    .add(pad(HeardList.age(now - st.last), 5), DIM)
+                    .add(fit(st.count + "×", W - 30), SEC0, false);
+            TermView.Row r2 = new TermView.Row().add("  " + fit(st.direct ? "heard direct" : "via " + st.via, W - 2),
+                    st.direct ? HOT : DIM, false);
+            TermView.Tap open = col -> go("heardst:" + st.call);
+            r1.tap = open;
+            r2.tap = open;
+            r1.pressTok = SEC0;
+            r2.pressTok = SEC0;
+            c.add(r1);
+            c.add(r2);
+        }
+        c.add(new TermView.Row().noPress());
+        c.add(button("Clear the list", DIM, () -> {
+            PacketMonitor.get().heard.clear();
+            PacketMonitor.get().saveHeard(true);
+            render(false);
+            showMessage("HEARD list cleared", DIM);
+        }));
+        c.add(new TermView.Row().noPress());
+        for (String l : wrap("Kept for 24 hours, even if the app is closed. In the terminal, HEARD or /j prints this list; "
+                + "/j 6h shows a different time window once.", W)) {
+            c.add(new TermView.Row().add(l, DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void buildHeardStation(List<TermView.Row> rows, List<TermView.Img> imgs, String call) {
+        long now = System.currentTimeMillis();
+        HeardList.Station st = PacketMonitor.get().heard.find(call);
+        pageHeader(rows, imgs, call, st == null ? "No longer in the list" : st.what().isEmpty() ? "Heard on the channel" : st.what());
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        if (st != null) {
+            kv(c, "LAST", HeardList.age(now - st.last) + " ago", HOT);
+            kv(c, "FIRST", HeardList.age(now - st.first) + " ago", SEC0);
+            kv(c, "FRAMES", String.valueOf(st.count), SEC0);
+            kv(c, "PATH", st.direct ? "heard direct" : "via " + st.via, st.direct ? HOT : SEC0);
+            if (!st.alias.isEmpty()) kv(c, "ALIAS", st.alias, SEC0);
+            c.add(new TermView.Row().noPress());
+            final String target = st.call + (st.pathForConnect().isEmpty() ? "" : " via " + st.pathForConnect());
+            c.add(button("Connect: c " + target, HOT, () -> {
+                TermSession.Target t = TermSession.parseTarget(target);
+                while (!stack.isEmpty() && !screen.equals("term")) screen = stack.pop();
+                if (!screen.equals("term")) {
+                    stack.clear();
+                    stack.push("main");
+                    screen = "term";
+                }
+                render(true);
+                scrollToBottom();
+                if (t == null) session().add("Can't connect to " + target, TermSession.Kind.ERR);
+                else if (!PacketMonitor.get().link().isIdle()) session().add("Already connected - /d first", TermSession.Kind.ERR);
+                else doConnect(t);
+                render(false);
+            }));
+            c.add(button("Save to my stations", SEC0, () -> {
+                String line = target + (st.what().isEmpty() ? "" : " # " + st.what());
+                String cur = prefs.getString(KEY_STATIONS, DEFAULT_STATIONS);
+                if (!cur.isEmpty() && !cur.endsWith("\n")) cur += "\n";
+                prefs.edit().putString(KEY_STATIONS, cur + line + "\n").apply();
+                showMessage("Saved " + st.call + " to your stations", HOT);
+            }));
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
     }
 
     private void doConnect(TermSession.Target t) {
@@ -1442,7 +1619,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         Ax25Link lk = m.link();
         String tc = termCall();
         pageHeader(rows, imgs, "TERMINAL", (tc.isEmpty() ? "no call sign" : "as " + tc)
-                + "  ·  PTT " + (rtsPtt() ? "RTS" : "VOX"));
+                + "  ·  PTT " + (rtsPtt() ? ("AIOC".equals(UsbPtt.kind(this)) ? "DTR" : "RTS") : "VOX"));
 
         List<TermView.Row> c = new ArrayList<>();
         // status line, like the desktop terminal
@@ -2729,7 +2906,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     render(false);
                 });
         if (bt) setupStep(c, 3, "Bluetooth TNC", btn.isEmpty() ? "tap to pick" : btn + "  ✓", !btn.isEmpty(), () -> go("btpick"));
-        else setupStep(c, 3, "PTT", rtsPtt() ? "DigiRig RTS  ✓" : "radio VOX", rtsPtt(), () -> {
+        else setupStep(c, 3, "PTT", rtsPtt() ? usbPttLabel() + "  ✓" : "radio VOX", rtsPtt(), () -> {
             togglePtt();
             render(false);
         });
@@ -3518,12 +3695,18 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 });
     }
 
+    /** The USB PTT setting's name: "AIOC DTR" when an AIOC is plugged in, otherwise "DigiRig RTS". */
+    private String usbPttLabel() {
+        return "AIOC".equals(UsbPtt.kind(this)) ? "AIOC DTR" : "DigiRig RTS";
+    }
+
     private void togglePtt() {
         boolean rts = !rtsPtt();
         prefs.edit().putString(KEY_PTT, rts ? "rts" : "vox").apply();
         applyRadioSettings();
         render(false);
-        showMessage(rts ? "PTT through the DigiRig (RTS)" : "PTT by the radio's VOX", HOT);
+        boolean isAioc = "AIOC".equals(UsbPtt.kind(this));
+        showMessage(!rts ? "PTT by the radio's VOX" : isAioc ? "PTT through the AIOC (DTR)" : "PTT through the DigiRig (RTS)", HOT);
         if (rts && UsbPtt.find(this) != null && !UsbPtt.hasPermission(this)) UsbPtt.requestPermission(this);
     }
 
@@ -3779,7 +3962,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (rtsPtt()) {
             boolean chip = UsbPtt.find(this) != null;
             boolean perm = chip && UsbPtt.hasPermission(this);
-            out.add(new Check("DigiRig PTT", !chip ? "serial not found" : perm ? "RTS ready" : "needs USB access",
+            boolean isAioc = "AIOC".equals(UsbPtt.kind(this));
+            out.add(new Check(isAioc ? "AIOC PTT" : "DigiRig PTT",
+                    !chip ? "serial not found" : perm ? (isAioc ? "DTR ready" : "RTS ready") : "needs USB access",
                     !chip ? ST_FAIL : perm ? ST_OK : ST_INFO, chip && !perm ? "usb" : null));
         } else {
             out.add(new Check("PTT", "radio VOX", ST_INFO, null));
