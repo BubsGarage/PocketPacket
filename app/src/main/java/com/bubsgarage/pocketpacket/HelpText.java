@@ -170,6 +170,7 @@ final class HelpText {
             "2. Classic Bluetooth: pair it in Android's Bluetooth settings first. BLE: no pairing needed.",
             "3. RADIO 8: switch Radio link to Bluetooth TNC.",
             "4. RADIO 9: pick your TNC from Paired, or Scan for BLE.",
+            "- PocketRepeater and PocketHF hand the radio over by themselves. Swiping PocketPacket away disconnects it, unless RADIO 0 (Keep BT when closed) is on.",
             "5. MONITOR 1 starts the link. STATUS shows the TNC and how it's connected.",
             "6. Open the terminal and connect as usual.",
             "",

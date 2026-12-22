@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5
+- Radio handoff: connecting to a Bluetooth radio now asks PocketRepeater and PocketHF to let go of it first,
+  so there's no more force stopping. If the other app is in the middle of something, you're asked
+  before it's cut off. All the apps need this update for it to work between them.
+- Swiping PocketPacket away from recent apps now disconnects the Bluetooth radio. RADIO 0 (Keep BT when
+  closed) turns that off.
+- Stopping the monitor while it's still connecting to a Bluetooth TNC now stops right away.
+- If the radio can't be reached, there's a shortcut to Android's app settings, for when an app that
+  isn't one of these has it.
+
 ## 1.4.1
 - Bluetooth TNC: picking one now connects to it right away, instead of waiting for the next start.
 - BLE TNCs picked from the scan are connected over BLE only, and found again by name when their

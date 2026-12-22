@@ -104,6 +104,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String KEY_BTADDR = "btAddr";
     static final String KEY_BTNAME = "btName";
     static final String KEY_BTLE = "btLe";              // it came from the BLE scan
+    static final String KEY_BT_KEEP = "btKeep";    // stay on the Bluetooth radio after the app is swiped away
     static final String KEY_MSGCMD = "msgCmd";
     static final String DEFAULT_ROUTES =
             "# NAME: FIRST STATION > hop > hop > ...   (each hop is typed at the node before it)\n"
@@ -352,6 +353,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         super.onResume();
         PacketMonitor.get().setListener(this);
         wl().setListener(this);
+        RadioHandoff.setScreen(t -> {
+            showMessage(t, ALERT);
+            if (!booting) render(false);
+        });
         IntentFilter usbF = new IntentFilter(UsbPtt.ACTION_PERMISSION);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbF, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbReceiver, usbF);
@@ -374,6 +379,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     @Override
     protected void onPause() {
+        RadioHandoff.setScreen(null);
         PacketMonitor.get().setListener(null);
         PacketMonitor.get().saveHeard(true);
         wl().setListener(null);
@@ -456,7 +462,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (!running) {
             level = -1;
             MonitorService.stop(this);
-            if (!status.equals("Stopped")) showMessage(status, ALERT);
+            if (!status.equals("Stopped") && !status.equals("stopped")) showMessage(status, ALERT);
+            if (status.startsWith("Classic Bluetooth didn't") || status.startsWith("BLE ")) RadioHandoff.offerAppSettings(this, status);
         }
         if (!booting) render(false);
     }
@@ -742,6 +749,13 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         String btn = prefs.getString(KEY_BTNAME, "");
         rd.add(item(sR, 9, "Bluetooth TNC", SEC0, btn.isEmpty() ? "pick one" : fit(btn, 16), btn.isEmpty() ? DIM : SUB,
                 c -> go("btpick")));
+        boolean keep = prefs.getBoolean(KEY_BT_KEEP, false);
+        rd.add(item(sR, 0, "Keep BT when closed", SEC0, keep ? "[ON]" : "[OFF]", keep ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_BT_KEEP, !keep).apply();
+            showMessage(!keep ? "Swiping PocketPacket away leaves the Bluetooth radio connected"
+                    : "Swiping PocketPacket away disconnects the Bluetooth radio", HOT);
+            render(false);
+        }));
         List<TermView.Row> radioRows = new ArrayList<>();
         section(radioRows, sR, 'R', "RADIO", rd);
 
@@ -4277,9 +4291,36 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         render(false);
     }
 
+    private boolean claiming;          // waiting for another HRL app to let go of the radio
+
     private void beginMonitor() {
+        if (!btLink() || prefs.getString(KEY_BTADDR, "").isEmpty() || PacketMonitor.get().isRunning()) {
+            beginMonitorNow();
+            return;
+        }
+        if (claiming) return;
+        claiming = true;
+        showMessage("Getting the radio ...", HOT);
+        RadioHandoff.claim(this, prefs.getString(KEY_BTADDR, ""), prefs.getString(KEY_BTNAME, ""), () -> {
+            claiming = false;
+            if (!isFinishing() && !isDestroyed()) beginMonitorNow();
+        }, why -> {
+            claiming = false;
+            PacketMonitor.get().cancelPending();
+            showMessage(why == null ? "Not connected" : why, why == null ? DIM : ALERT);
+            render(false);
+        });
+    }
+
+    private void beginMonitorNow() {
         applyRadioSettings();
-        MonitorService.start(this);
+        try {
+            MonitorService.start(this);
+        } catch (IllegalStateException e) {       // the app went to the background while we waited for the radio
+            PacketMonitor.get().cancelPending();
+            showMessage("Open PocketPacket and start the monitor again", ALERT);
+            return;
+        }
         if (btLink()) {
             String n = prefs.getString(KEY_BTNAME, "");
             showMessage(n.isEmpty() ? "Pick your Bluetooth TNC first (RADIO 9)" : "Connecting to " + n + " ...",

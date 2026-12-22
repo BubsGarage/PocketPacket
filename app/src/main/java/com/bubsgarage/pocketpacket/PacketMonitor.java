@@ -119,6 +119,8 @@ public final class PacketMonitor {
     private volatile String btAddr = "", btName = "";
     private volatile boolean btLe;                 // picked from the BLE scan
     private volatile BtTnc tnc;
+    /** Counts runTnc threads, so an old one finishing late can't hide a new one. */
+    private final java.util.concurrent.atomic.AtomicInteger btHeld = new java.util.concurrent.atomic.AtomicInteger();   // from the first connection attempt until the link has closed
     private volatile int txDelayMs = 300, txTailMs = 40;
     private final Ax25Link link;
     private Transmitter tx;
@@ -709,6 +711,41 @@ public final class PacketMonitor {
         });
     }
 
+    /** Lets the other HRL apps take the Bluetooth radio (RadioHandoff). */
+    static final RadioHandoff.Holder HANDOFF = new RadioHandoff.Holder() {
+        @Override
+        public boolean holding() {
+            return get().btHeld.get() > 0;
+        }
+
+        @Override
+        public String address() {
+            return get().btAddr;
+        }
+
+        @Override
+        public String name() {
+            return get().btName;
+        }
+
+        @Override
+        public String busy() {
+            PacketMonitor m = get();
+            if (m.wl != null) return "moving Winlink mail";
+            return m.link.isIdle() ? null : "in a session with " + m.link.remote();
+        }
+
+        @Override
+        public boolean locked() {
+            return false;
+        }
+
+        @Override
+        public void release(Context c) {
+            MonitorService.stop(c);
+        }
+    };
+
     // ================================================================ start / stop
 
     public synchronized void start(Context context) {
@@ -716,7 +753,14 @@ public final class PacketMonitor {
         running = true;
         final Context app = context.getApplicationContext();
         if (tx == null) tx = new Transmitter(app, txHooks);
-        thread = btMode ? new Thread(() -> runTnc(app), "PocketPacket-tnc")
+        if (btMode) btHeld.incrementAndGet();
+        thread = btMode ? new Thread(() -> {
+            try {
+                runTnc(app);
+            } finally {
+                btHeld.decrementAndGet();
+            }
+        }, "PocketPacket-tnc")
                 : new Thread(() -> runCapture(app), "PocketPacket-audio");
         thread.setPriority(Thread.MAX_PRIORITY);
         thread.start();
@@ -726,6 +770,7 @@ public final class PacketMonitor {
 
     public void stop() {
         running = false;
+        if (btHeld.get() > 0 && tnc == null) BtTnc.cancelConnect();     // still connecting: don't wait it out
         Thread t = thread;
         if (t != null) {
             try {
@@ -911,8 +956,8 @@ public final class PacketMonitor {
         String name = btName.isEmpty() ? btAddr : btName;
         if (btAddr.isEmpty()) {
             running = false;
-            failPending("Pick your Bluetooth TNC first (RADIO 2)");
-            postStatus("No Bluetooth TNC picked (RADIO 2)", false);
+            failPending("Pick your Bluetooth TNC first (RADIO 9)");
+            postStatus("No Bluetooth TNC picked (RADIO 9)", false);
             return;
         }
         input = "Bluetooth TNC (connecting to " + name + ")";

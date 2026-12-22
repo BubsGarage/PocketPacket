@@ -77,6 +77,20 @@ abstract class BtTnc {
 
     abstract void close();
 
+    // ---- giving up on a connection that's still being made (it can take 20 s)
+    private static final java.util.concurrent.atomic.AtomicInteger cancels = new java.util.concurrent.atomic.AtomicInteger();
+    private static volatile BtTnc connecting;
+
+    static void cancelConnect() {
+        cancels.incrementAndGet();
+        BtTnc t = connecting;
+        if (t != null) t.abortConnect();
+    }
+
+    void abortConnect() {
+        close();
+    }
+
     boolean isOpen() {
         return open;
     }
@@ -122,6 +136,14 @@ abstract class BtTnc {
      * for by name as well as by address: some radios change their Bluetooth address every few minutes.
      */
     static Result open(Context c, String address, String name, boolean le, Listener l, Progress p) {
+        try {
+            return open(c, address, name, le, l, p, cancels.get());
+        } finally {
+            connecting = null;
+        }
+    }
+
+    private static Result open(Context c, String address, String name, boolean le, Listener l, Progress p, int mark) {
         BluetoothAdapter a = adapter(c);
         if (a == null) return new Result(null, "This phone has no Bluetooth");
         if (!a.isEnabled()) return new Result(null, "Bluetooth is off - turn it on and try again");
@@ -129,7 +151,7 @@ abstract class BtTnc {
         try {
             d = a.getRemoteDevice(address);
         } catch (IllegalArgumentException e) {
-            return new Result(null, "Bluetooth TNC address is wrong - pick the device again (RADIO 2)");
+            return new Result(null, "Bluetooth TNC address is wrong - pick the device again (RADIO 9)");
         }
         int type;
         try {
@@ -137,27 +159,32 @@ abstract class BtTnc {
         } catch (SecurityException e) {
             return new Result(null, "PocketPacket needs Bluetooth permission");
         }
-        if (le) return openLe(c, a, d, address, name, l, p);
+        if (le) return openLe(c, a, d, address, name, l, p, mark);
         String err1 = null, err2 = null;
         if (type == BluetoothDevice.DEVICE_TYPE_LE) {
             Ble b = new Ble(c, d, l);
+            connecting = b;
             err1 = b.connect();
             if (err1 == null) return new Result(b, null);
             return new Result(null, err1);
         }
         Classic s = new Classic(a, d, l);
+        connecting = s;
         err1 = s.connect();
         if (err1 == null) return new Result(s, null);
+        if (cancels.get() != mark) return new Result(null, "stopped");
         if (type != BluetoothDevice.DEVICE_TYPE_CLASSIC) {          // dual-mode or unknown: try BLE too
             Ble b = new Ble(c, d, l);
+            connecting = b;
             err2 = b.connect();
             if (err2 == null) return new Result(b, null);
+            if (cancels.get() != mark) return new Result(null, "stopped");
         }
         return new Result(null, err1 + (err2 != null ? " / BLE: " + err2 : ""));
     }
 
     private static Result openLe(Context c, BluetoothAdapter a, BluetoothDevice plain, String address, String name,
-                                 Listener l, Progress p) {
+                                 Listener l, Progress p, int mark) {
         String err = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             BluetoothDevice d = seen;
@@ -165,10 +192,11 @@ abstract class BtTnc {
                     || SystemClock.elapsedRealtime() - seenAt > 30_000) {
                 p.step("Looking for " + name + " ...");
                 try {
-                    d = findLe(a, address, name);
+                    d = findLe(a, address, name, mark);
                 } catch (SecurityException e) {
                     d = plain;                                      // not allowed to scan: the address as it is
                 }
+                if (cancels.get() != mark) return new Result(null, "stopped");
                 if (d == null) {
                     String none = name + " isn't showing up. Is its KISS app open on the screen?";
                     return new Result(null, err == null ? none : err);
@@ -176,8 +204,11 @@ abstract class BtTnc {
             }
             p.step("Found " + name + ", connecting ...");
             Ble b = new Ble(c, d, l);
+            connecting = b;
+            if (cancels.get() != mark) return new Result(null, "stopped");
             String e = b.connect();
             if (e == null) return new Result(b, null);
+            if (cancels.get() != mark) return new Result(null, "stopped");
             err = e;
             Log.w(TAG, "BLE try " + (attempt + 1) + ": " + e);
             SystemClock.sleep(800);
@@ -186,7 +217,8 @@ abstract class BtTnc {
     }
 
     /** Scan up to 12 s for the address, or for the name when the address isn't heard. Null: neither was. */
-    private static BluetoothDevice findLe(BluetoothAdapter a, final String address, final String name) {
+    private static BluetoothDevice findLe(BluetoothAdapter a, final String address, final String name,
+                                          int mark) {
         final BluetoothLeScanner sc = a.getBluetoothLeScanner();
         if (sc == null) return null;
         final BluetoothDevice[] hit = new BluetoothDevice[2];       // 0 by address, 1 by name
@@ -207,7 +239,8 @@ abstract class BtTnc {
         sc.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb);
         try {
             for (int i = 0; i < 48; i++) {                          // a name alone has to wait 2 s for the address
-                if (got.await(250, TimeUnit.MILLISECONDS) || (i >= 8 && hit[1] != null)) break;
+                if (got.await(250, TimeUnit.MILLISECONDS) || (i >= 8 && hit[1] != null)
+                        || cancels.get() != mark) break;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -227,7 +260,8 @@ abstract class BtTnc {
     static final class Classic extends BtTnc {
         private final BluetoothAdapter adapter;
         private final BluetoothDevice dev;
-        private BluetoothSocket sock;
+        private volatile BluetoothSocket sock;
+        private volatile boolean aborted;
         private OutputStream out;
 
         Classic(BluetoothAdapter a, BluetoothDevice d, Listener l) {
@@ -243,10 +277,11 @@ abstract class BtTnc {
             } catch (SecurityException ignored) {
             }
             IOException last = null;
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 2 && !aborted; attempt++) {
                 try {
                     sock = attempt == 0 ? dev.createRfcommSocketToServiceRecord(SPP)
                             : dev.createInsecureRfcommSocketToServiceRecord(SPP);
+                    if (aborted) throw new IOException("stopped");
                     sock.connect();
                     out = sock.getOutputStream();
                     final InputStream in = sock.getInputStream();
@@ -266,6 +301,12 @@ abstract class BtTnc {
             }
             return "Classic Bluetooth didn't connect (" + (last == null ? "?" : last.getMessage())
                     + "). Is the TNC on, paired, and in KISS mode?";
+        }
+
+        @Override
+        void abortConnect() {
+            aborted = true;
+            close();
         }
 
         private void readLoop(InputStream in) {
@@ -343,6 +384,11 @@ abstract class BtTnc {
             }
             open = true;
             return null;
+        }
+
+        @Override
+        void abortConnect() {
+            fail("stopped");          // connect() wakes up and closes
         }
 
         private void fail(String why) {
