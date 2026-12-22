@@ -117,6 +117,7 @@ public final class PacketMonitor {
     // ---- radio link: the DigiRig (phone does the modem) or a Bluetooth KISS TNC
     private volatile boolean btMode;
     private volatile String btAddr = "", btName = "";
+    private volatile boolean btLe;                 // picked from the BLE scan
     private volatile BtTnc tnc;
     private volatile int txDelayMs = 300, txTailMs = 40;
     private final Ax25Link link;
@@ -375,8 +376,9 @@ public final class PacketMonitor {
     }
 
     /** Bluetooth TNC instead of the DigiRig. Takes effect next time the monitor starts. */
-    public void configureLink(boolean bluetooth, String address, String name) {
+    public void configureLink(boolean bluetooth, String address, String name, boolean le) {
         btMode = bluetooth;
+        btLe = le;
         btAddr = address == null ? "" : address;
         btName = name == null ? "" : name;
     }
@@ -917,7 +919,7 @@ public final class PacketMonitor {
         sampleRate = 0;
         postStatus("Connecting to Bluetooth TNC " + name + " ...", true);
         final boolean[] lost = {false};
-        BtTnc.Result r = BtTnc.open(ctx, btAddr, new BtTnc.Listener() {
+        BtTnc.Result r = BtTnc.open(ctx, btAddr, name, btLe, new BtTnc.Listener() {
             @Override
             public void onFrame(byte[] ax25) {
                 onFrameBytes(ax25);
@@ -927,7 +929,7 @@ public final class PacketMonitor {
             public void onClosed(String why) {
                 lost[0] = true;
             }
-        });
+        }, step -> postStatus(step, true));
         if (r.tnc == null || !running) {
             if (r.tnc != null) r.tnc.close();
             running = false;

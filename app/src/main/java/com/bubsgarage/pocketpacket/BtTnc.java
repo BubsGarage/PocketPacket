@@ -11,8 +11,13 @@ import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothSocket;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.bubsgarage.pocketpacket.core.Kiss;
@@ -97,8 +102,26 @@ abstract class BtTnc {
         }
     }
 
-    /** Connect to the device (blocking, up to ~20 s). Tries what the device type suggests first. */
-    static Result open(Context c, String address, Listener l) {
+    // The device object from the last BLE scan. It knows its own address type (public or random), which a
+    // device made from the address text alone doesn't.
+    private static volatile BluetoothDevice seen;
+    private static volatile long seenAt;
+
+    static void remember(BluetoothDevice d) {
+        seen = d;
+        seenAt = SystemClock.elapsedRealtime();
+    }
+
+    /** What open() is doing, for the status line. */
+    interface Progress {
+        void step(String what);
+    }
+
+    /**
+     * Connect to the device (blocking). le: it was picked from the BLE scan, so only BLE is tried, and it is looked
+     * for by name as well as by address: some radios change their Bluetooth address every few minutes.
+     */
+    static Result open(Context c, String address, String name, boolean le, Listener l, Progress p) {
         BluetoothAdapter a = adapter(c);
         if (a == null) return new Result(null, "This phone has no Bluetooth");
         if (!a.isEnabled()) return new Result(null, "Bluetooth is off - turn it on and try again");
@@ -114,6 +137,7 @@ abstract class BtTnc {
         } catch (SecurityException e) {
             return new Result(null, "PocketPacket needs Bluetooth permission");
         }
+        if (le) return openLe(c, a, d, address, name, l, p);
         String err1 = null, err2 = null;
         if (type == BluetoothDevice.DEVICE_TYPE_LE) {
             Ble b = new Ble(c, d, l);
@@ -130,6 +154,72 @@ abstract class BtTnc {
             if (err2 == null) return new Result(b, null);
         }
         return new Result(null, err1 + (err2 != null ? " / BLE: " + err2 : ""));
+    }
+
+    private static Result openLe(Context c, BluetoothAdapter a, BluetoothDevice plain, String address, String name,
+                                 Listener l, Progress p) {
+        String err = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            BluetoothDevice d = seen;
+            if (attempt > 0 || d == null || !d.getAddress().equals(address)
+                    || SystemClock.elapsedRealtime() - seenAt > 30_000) {
+                p.step("Looking for " + name + " ...");
+                try {
+                    d = findLe(a, address, name);
+                } catch (SecurityException e) {
+                    d = plain;                                      // not allowed to scan: the address as it is
+                }
+                if (d == null) {
+                    String none = name + " isn't showing up. Is its KISS app open on the screen?";
+                    return new Result(null, err == null ? none : err);
+                }
+            }
+            p.step("Found " + name + ", connecting ...");
+            Ble b = new Ble(c, d, l);
+            String e = b.connect();
+            if (e == null) return new Result(b, null);
+            err = e;
+            Log.w(TAG, "BLE try " + (attempt + 1) + ": " + e);
+            SystemClock.sleep(800);
+        }
+        return new Result(null, err);
+    }
+
+    /** Scan up to 12 s for the address, or for the name when the address isn't heard. Null: neither was. */
+    private static BluetoothDevice findLe(BluetoothAdapter a, final String address, final String name) {
+        final BluetoothLeScanner sc = a.getBluetoothLeScanner();
+        if (sc == null) return null;
+        final BluetoothDevice[] hit = new BluetoothDevice[2];       // 0 by address, 1 by name
+        final CountDownLatch got = new CountDownLatch(1);
+        ScanCallback cb = new ScanCallback() {
+            @Override
+            public void onScanResult(int type, ScanResult r) {
+                BluetoothDevice d = r.getDevice();
+                String n = r.getScanRecord() == null ? null : r.getScanRecord().getDeviceName();
+                if (d.getAddress().equals(address)) {
+                    hit[0] = d;
+                    got.countDown();
+                } else if (n != null && !name.isEmpty() && n.equals(name)) {
+                    hit[1] = d;
+                }
+            }
+        };
+        sc.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb);
+        try {
+            for (int i = 0; i < 48; i++) {                          // a name alone has to wait 2 s for the address
+                if (got.await(250, TimeUnit.MILLISECONDS) || (i >= 8 && hit[1] != null)) break;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            try {
+                sc.stopScan(cb);
+            } catch (Exception ignored) {
+            }
+        }
+        BluetoothDevice d = hit[0] != null ? hit[0] : hit[1];
+        if (d != null) remember(d);
+        return d;
     }
 
     // ================================================================ classic Bluetooth (SPP)
@@ -225,6 +315,7 @@ abstract class BtTnc {
         private int mtu = 23;
         private final CountDownLatch ready = new CountDownLatch(1);
         private volatile String failure;
+        private volatile String stage = "connecting";     // how far it got, for the error text
         private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
         private boolean writing;
 
@@ -242,7 +333,7 @@ abstract class BtTnc {
             }
             if (gatt == null) return "BLE connect failed";
             try {
-                if (!ready.await(20, TimeUnit.SECONDS)) failure = "BLE TNC didn't answer within 20 s";
+                if (!ready.await(20, TimeUnit.SECONDS)) failure = "BLE TNC didn't answer within 20 s (while " + stage + ")";
             } catch (InterruptedException e) {
                 failure = "interrupted";
             }
@@ -263,11 +354,12 @@ abstract class BtTnc {
             @Override
             public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    stage = "agreeing on packet size";
                     if (!g.requestMtu(247)) g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     boolean was = open;
                     open = false;
-                    fail("BLE disconnected (status " + status + ")");
+                    fail("BLE disconnected while " + stage + " (status " + status + ")");
                     if (was) listener.onClosed("Bluetooth TNC disconnected");
                     g.close();
                 }
@@ -276,6 +368,7 @@ abstract class BtTnc {
             @Override
             public void onMtuChanged(BluetoothGatt g, int m, int status) {
                 if (status == BluetoothGatt.GATT_SUCCESS) mtu = m;
+                stage = "reading its services";
                 g.discoverServices();
             }
 
@@ -289,6 +382,7 @@ abstract class BtTnc {
                     fail("This BLE device has no KISS / serial service PocketPacket knows");
                     return;
                 }
+                stage = "turning on notifications";
                 g.setCharacteristicNotification(rxChar, true);
                 BluetoothGattDescriptor d = rxChar.getDescriptor(CCCD);
                 if (d == null) {          // some devices notify without a CCCD

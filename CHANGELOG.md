@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+- Bluetooth TNC: picking one now connects to it right away, instead of waiting for the next start.
+- BLE TNCs picked from the scan are connected over BLE only, and found again by name when their
+  Bluetooth address changes (a Baofeng UV-5R Mini with the APRS KISS app does this).
+- If a BLE TNC won't connect, the message says which step failed, and it tries twice.
+
 ## 1.4
 - Stations heard (packet): who's on the channel, with node aliases (from NODES broadcasts), BBS,
   RMS and digi labels, heard direct or via a digi, how long ago and how many frames. In the

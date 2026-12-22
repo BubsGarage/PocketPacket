@@ -103,6 +103,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String KEY_LINK = "link";          // "digirig" or "bt"
     static final String KEY_BTADDR = "btAddr";
     static final String KEY_BTNAME = "btName";
+    static final String KEY_BTLE = "btLe";              // it came from the BLE scan
     static final String KEY_MSGCMD = "msgCmd";
     static final String DEFAULT_ROUTES =
             "# NAME: FIRST STATION > hop > hop > ...   (each hop is typed at the node before it)\n"
@@ -950,7 +951,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private void applyRadioSettings() {
         PacketMonitor.get().configure(this, prefs.getInt(KEY_TXDELAY, 300), prefs.getInt(KEY_TXTAIL, 40),
                 prefs.getInt(KEY_TXLEVEL, 50), rtsPtt(), rxSource());
-        PacketMonitor.get().configureLink(btLink(), prefs.getString(KEY_BTADDR, ""), prefs.getString(KEY_BTNAME, ""));
+        PacketMonitor.get().configureLink(btLink(), prefs.getString(KEY_BTADDR, ""), prefs.getString(KEY_BTNAME, ""),
+                prefs.getBoolean(KEY_BTLE, false));
     }
 
     private boolean btLink() {
@@ -1721,11 +1723,17 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         }
     }
 
-    private void pickTnc(String address, String name) {
-        prefs.edit().putString(KEY_BTADDR, address).putString(KEY_BTNAME, name).putString(KEY_LINK, "bt").apply();
+    private void pickTnc(String address, String name, boolean le) {
+        prefs.edit().putString(KEY_BTADDR, address).putString(KEY_BTNAME, name).putBoolean(KEY_BTLE, le)
+                .putString(KEY_LINK, "bt").apply();
         applyRadioSettings();
         onBackPressed();
-        restartIfRunning("Bluetooth TNC: " + name);
+        if (PacketMonitor.get().isRunning()) {
+            restartIfRunning("Bluetooth TNC: " + name);
+        } else {                                    // picking it connects to it
+            showMessage("Connecting to " + name, HOT);
+            startWithPermission();
+        }
     }
 
     @SuppressWarnings("MissingPermission")
@@ -1780,7 +1788,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 TermView.Row r = new TermView.Row().add(sel ? "[x] " : "[ ] ", sel ? HOT : SEC0)
                         .add(pad(fit(nm, W - 14), W - 14), sel ? HOT : SEC0, sel)
                         .add(String.format(Locale.US, "%10s", btType(d)), DIM);
-                r.tap = col -> pickTnc(d.getAddress(), nm);
+                r.tap = col -> pickTnc(d.getAddress(), nm, "BLE".equals(btType(d)));
                 r.pressTok = SEC0;
                 c.add(r);
             }
@@ -1805,7 +1813,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 TermView.Row r = new TermView.Row().add(sel ? "[x] " : "[ ] ", sel ? HOT : SEC0)
                         .add(pad(fit(f[1], W - 14), W - 14), sel ? HOT : SEC0, sel)
                         .add(String.format(Locale.US, "%10s", "BLE"), DIM);
-                r.tap = col -> pickTnc(f[0], f[1]);
+                r.tap = col -> pickTnc(f[0], f[1], true);
                 r.pressTok = SEC0;
                 c.add(r);
             }
@@ -1860,6 +1868,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 if (name == null || name.isEmpty()) return;        // unnamed: almost never a TNC
                 synchronized (bleFound) {
                     for (String[] f : bleFound) if (f[0].equals(d.getAddress())) return;
+                    // the same name at a new address: the radio changed its address, so keep the new one
+                    final String nm = name;
+                    bleFound.removeIf(f -> f[1].equals(nm) && nm.startsWith("UV5R"));
                     bleFound.add(new String[]{d.getAddress(), name});
                 }
                 runOnUiThread(() -> {
