@@ -1859,6 +1859,22 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage("Turn Bluetooth on first", ALERT);
             return;
         }
+        // A radio that's connected to another app doesn't show up in a scan, so get it free first.
+        if (claiming) return;
+        claiming = true;
+        showMessage("Getting the radio ...", HOT);
+        RadioHandoff.claim(this, prefs.getString(KEY_BTADDR, ""), prefs.getString(KEY_BTNAME, ""), () -> {
+            claiming = false;
+            if (!isFinishing() && !isDestroyed()) bleScanNow(a);
+        }, why -> {
+            claiming = false;
+            showMessage(why == null ? "Scan cancelled" : why, why == null ? DIM : ALERT);
+            render(false);
+        });
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void bleScanNow(android.bluetooth.BluetoothAdapter a) {
         final android.bluetooth.le.BluetoothLeScanner sc = a.getBluetoothLeScanner();
         if (sc == null) {
             showMessage("BLE scanning isn't available", ALERT);

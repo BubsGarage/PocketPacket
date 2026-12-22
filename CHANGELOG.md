@@ -7,6 +7,7 @@
 - Swiping PocketPacket away from recent apps now disconnects the Bluetooth radio. RADIO 0 (Keep BT when
   closed) turns that off.
 - Stopping the monitor while it's still connecting to a Bluetooth TNC now stops right away.
+- Scanning frees the radio from the other apps first, because a connected radio doesn't show up in a scan.
 - If the radio can't be reached, there's a shortcut to Android's app settings, for when an app that
   isn't one of these has it.
 
