@@ -205,8 +205,9 @@ final class HelpText {
                     + "makes one, and the password arrives as your first message. Or create it "
                     + "with Winlink Express or Pat.",
             "2. WINLINK 8: your Winlink call sign (normally without an SSID) and password.",
-            "3. WINLINK 7: the gateway's call sign, for example N0CALL-10. Add \"via\" and a "
-                    + "digipeater if you can't reach it direct.",
+            "3. WINLINK 7: your gateways. Add one with its call sign, for example N0CALL-10, plus \"via\" and a "
+                    + "digipeater if you can't reach it direct, and # a note like its frequency. Save as many as you like "
+                    + "and tap one to use it.",
             "4. Packet mode, radio on the gateway's frequency, monitor running (MONITOR 1).",
             "",
             "# SENDING AND RECEIVING",

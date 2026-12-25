@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6
+- Saved Winlink gateways: WINLINK 7 now opens a list of gateways. Add as many as you like (call sign, optional
+  "via" digipeaters and a # note such as the frequency) and tap one to use it. The gateway you had set is
+  kept as the first one.
+
 ## 1.5
 - Radio handoff: connecting to a Bluetooth radio now asks PocketRepeater and PocketHF to let go of it first,
   so there's no more force stopping. If the other app is in the middle of something, you're asked

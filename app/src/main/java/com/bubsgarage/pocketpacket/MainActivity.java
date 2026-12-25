@@ -486,6 +486,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("check")) buildCheck(rows, imgs);
         else if (screen.equals("term")) buildTerm(rows, imgs);
         else if (screen.equals("stations")) buildStations(rows, imgs);
+        else if (screen.equals("gateways")) buildGateways(rows, imgs);
         else if (screen.equals("heard")) buildHeard(rows, imgs);
         else if (screen.startsWith("heardst:")) buildHeardStation(rows, imgs, screen.substring(8));
         else if (screen.equals("routes")) buildRoutes(rows, imgs);
@@ -2370,7 +2371,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     gate.isEmpty() ? ALERT : SUB, c -> winlinkRadio()));
             w.add(item(sW, 6, "Send/receive by internet", SEC0, "telnet", SUB, c -> winlinkInternet()));
         }
-        w.add(item(sW, 7, "Gateway", SEC0, gate.isEmpty() ? "none" : fit(gate, 16), gate.isEmpty() ? ALERT : SUB, c -> editGateway()));
+        w.add(item(sW, 7, "Gateway", SEC0, gate.isEmpty() ? "none" : fit(gate, 16), gate.isEmpty() ? ALERT : SUB, c -> go("gateways")));
         boolean acct = !prefs.getString(KEY_WPASS, "").isEmpty();
         w.add(item(sW, 8, "Winlink account", SEC0, acct ? wlCall() : "set up", acct ? SUB : ALERT, c -> editWinlinkAccount()));
         String res = e.lastResult();
@@ -2388,7 +2389,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     private void winlinkRadio() {
         if (prefs.getString(KEY_WGATE, "").trim().isEmpty()) {
-            editGateway();
+            if (gateways().isEmpty()) addGateway();
+            else go("gateways");
             return;
         }
         if (aprsMode()) {
@@ -2414,18 +2416,96 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         go("wllog");
     }
 
-    private void editGateway() {
-        textDialog("WINLINK GATEWAY", "The RMS gateway's call sign, for example N0CALL-10. Add \"via\" and "
-                        + "digipeaters if you can't reach it direct:  N0CALL-10 via MYNODE",
-                prefs.getString(KEY_WGATE, ""), false, false, v -> {
-                    String t = v.trim().toUpperCase(Locale.US);
-                    if (!t.isEmpty() && TermSession.parseTarget(t) == null) {
-                        showMessage("Use a call sign like N0CALL-10, optionally \"via\" a digipeater", ALERT);
+    static final String KEY_WGATES = "wlGates";      // saved gateways, one per line: CALL-SSID via DIGI # note
+
+    /** The saved gateways. The one in use before this list existed is kept as the first. */
+    private List<TermSession.Target> gateways() {
+        String saved = prefs.getString(KEY_WGATES, null);
+        if (saved == null) {
+            String cur = prefs.getString(KEY_WGATE, "").trim();
+            saved = cur.isEmpty() ? "" : cur + "\n";
+            prefs.edit().putString(KEY_WGATES, saved).apply();
+        }
+        return TermSession.parseStations(saved);
+    }
+
+    private void useGateway(TermSession.Target t) {
+        prefs.edit().putString(KEY_WGATE, t.describe()).apply();
+        showMessage("Gateway: " + t.describe(), HOT);
+        if (!stack.isEmpty()) screen = stack.pop();
+        render(false);
+    }
+
+    /** WINLINK > Gateway: the saved gateways; tap one to use it. */
+    private void buildGateways(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "WINLINK GATEWAYS", "Tap one to use it");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        String cur = prefs.getString(KEY_WGATE, "").trim();
+        List<TermSession.Target> list = gateways();
+        if (list.isEmpty()) c.add(new TermView.Row().add("No gateways saved yet.", DIM).noPress());
+        int n = 1;
+        for (final TermSession.Target t : list) {
+            boolean on = t.describe().equalsIgnoreCase(cur);
+            TermView.Row r = new TermView.Row().add(on ? "►" : " ", HOT).add("[", SEC0, false).add(String.valueOf(n % 10), HOT)
+                    .add("] " + pad(t.call, 10), on ? HOT : SEC0)
+                    .add(fit(t.via.length > 0 ? "via " + String.join(",", t.via) : "", W - 16), SUB, false);
+            r.tap = col -> useGateway(t);
+            r.pressTok = SEC0;
+            c.add(r);
+            if (!t.note.isEmpty()) {
+                TermView.Row nr = new TermView.Row().add("     " + fit(t.note, W - 5), DIM, false);
+                nr.tap = r.tap;
+                nr.pressTok = SEC0;
+                c.add(nr);
+            }
+            n++;
+        }
+        c.add(new TermView.Row().noPress());
+        if (!cur.isEmpty()) c.add(new TermView.Row().add(fit("In use: " + cur, W), STN).noPress());
+        c.add(button("Add a gateway", HOT, this::addGateway));
+        c.add(button("Edit the list", SEC0, this::editGateways));
+        c.add(new TermView.Row().noPress());
+        for (String l : wrap("One per line:  CALL-SSID  via DIGI,DIGI  # note (the frequency is a handy note)", W)) {
+            c.add(new TermView.Row().add(l, DIM).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void addGateway() {
+        textDialog("ADD A GATEWAY", "The RMS gateway's call sign, for example N0CALL-10. Add \"via\" and "
+                        + "digipeaters if you can't reach it direct, and # a note:  N0CALL-10 via MYNODE # 145.050",
+                "", false, false, v -> {
+                    if (v.trim().isEmpty()) return true;
+                    TermSession.Target t = TermSession.parseTarget(v);
+                    if (t == null) {
+                        showMessage("Use a call sign like N0CALL-10, then optional via and # note", ALERT);
                         return false;
                     }
-                    prefs.edit().putString(KEY_WGATE, t).apply();
+                    gateways();   // makes sure the list exists
+                    String saved = prefs.getString(KEY_WGATES, "");
+                    if (!saved.isEmpty() && !saved.endsWith("\n")) saved += "\n";
+                    prefs.edit().putString(KEY_WGATES, saved + v.trim() + "\n").putString(KEY_WGATE, t.describe()).apply();
+                    if (!screen.equals("gateways")) go("gateways");
+                    else render(false);
+                    showMessage("Saved and using " + t.describe(), HOT);
+                    return true;
+                });
+    }
+
+    private void editGateways() {
+        gateways();
+        textDialog("WINLINK GATEWAYS", "One per line:  CALL-SSID  via DIGI,DIGI  # note.  Lines starting with # are skipped.",
+                prefs.getString(KEY_WGATES, ""), true, false, v -> {
+                    prefs.edit().putString(KEY_WGATES, v).apply();
+                    List<TermSession.Target> l = TermSession.parseStations(v);
+                    String cur = prefs.getString(KEY_WGATE, "").trim();
+                    boolean still = false;
+                    for (TermSession.Target t : l) if (t.describe().equalsIgnoreCase(cur)) still = true;
+                    if (!still) prefs.edit().putString(KEY_WGATE, l.isEmpty() ? "" : l.get(0).describe()).apply();
                     render(false);
-                    showMessage(t.isEmpty() ? "No gateway" : "Gateway: " + t, HOT);
+                    showMessage(l.size() + " gateway" + (l.size() == 1 ? "" : "s") + " saved", HOT);
                     return true;
                 });
     }
