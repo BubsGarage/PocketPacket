@@ -70,6 +70,35 @@ public final class WlMessage {
         set("Body", String.valueOf(body.length));
     }
 
+    /**
+     * Attaches a file: adds it to the message with its "File: size name" header (the order of the
+     * File headers is the order the files follow the body). The name loses any folder part and
+     * characters a Winlink client might choke on.
+     */
+    public void addFile(String name, byte[] data) {
+        String n = cleanFileName(name);
+        files.add(new Attachment(n, data));
+        add("File", data.length + " " + encodeWord(n));
+    }
+
+    public static String cleanFileName(String name) {
+        String n = name == null ? "" : name;
+        int slash = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
+        if (slash >= 0) n = n.substring(slash + 1);
+        StringBuilder sb = new StringBuilder();
+        for (char c : n.toCharArray()) {
+            if (c < 0x20 || c > 0xFF || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') sb.append('_');
+            else sb.append(c);
+        }
+        String out = sb.toString().trim();
+        if (out.length() > 100) {
+            int dot = out.lastIndexOf('.');
+            String ext = dot > 0 && out.length() - dot <= 8 ? out.substring(dot) : "";
+            out = out.substring(0, 100 - ext.length()) + ext;
+        }
+        return out.isEmpty() ? "attachment" : out;
+    }
+
     /** Characters ISO-8859-1 can't hold become '?' (the Winlink body is single-byte). */
     static byte[] latin1(String s) {
         byte[] out = new byte[s.length()];

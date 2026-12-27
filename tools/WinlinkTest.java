@@ -21,6 +21,7 @@ public class WinlinkTest {
         lzhuf();
         login();
         messages();
+        attachments();
         System.out.println("B2F sessions:");
         scriptedCms();
         scriptedCmsOffersKnownMessage();
@@ -32,6 +33,29 @@ public class WinlinkTest {
         noSid();
         System.out.println(f == 0 ? "ALL WINLINK TESTS PASSED" : f + " FAILED");
         System.exit(f == 0 ? 0 : 1);
+    }
+
+    // ================================================================ sending attachments
+
+    static void attachments() throws Exception {
+        System.out.println("Attachments:");
+        byte[] jpg = new byte[30_000];
+        new Random(7).nextBytes(jpg);
+        byte[] txt = "hello\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        WlMessage m = WlMessage.create("N0CALL", Arrays.asList("N0TEST"), null, "Photos", "Two files", 1_700_000_000_000L);
+        m.addFile("DCIM/Camera/photo 1.jpg", jpg);
+        m.addFile("notes.txt", txt);
+        byte[] raw = m.toBytes();
+        WlMessage back = WlMessage.parse(raw);
+        ck("two File headers", back.all("File").size() == 2, back.all("File"));
+        ck("names kept, folder dropped", back.files.size() == 2 && back.files.get(0).name.equals("photo 1.jpg")
+                && back.files.get(1).name.equals("notes.txt"), back.files.size() > 0 ? back.files.get(0).name : "-");
+        ck("photo bytes intact", Arrays.equals(back.files.get(0).data, jpg), "");
+        ck("text file intact", Arrays.equals(back.files.get(1).data, txt), "");
+        ck("body intact", back.bodyText().trim().equals("Two files"), back.bodyText());
+        byte[] lz = Lzhuf.compress(raw);
+        ck("through LZHUF and back", Arrays.equals(Lzhuf.decompress(lz), raw), lz.length);
+        ck("odd file names cleaned", WlMessage.cleanFileName("a:b*c?.jpg").equals("a_b_c_.jpg"), WlMessage.cleanFileName("a:b*c?.jpg"));
     }
 
     // ================================================================ LZHUF

@@ -10,6 +10,7 @@ A **Hamer Radio Labs** project, from Bub's Garage.
 ## Features
 
 - **Monitor**: decodes 1200-baud AX.25 (Bell 202 AFSK) from the radio's audio, with a packet log
+  (APRS packets also shown in plain English)
   and an audio level meter that tells you when the radio is too loud or too quiet.
 - **Terminal**: connects to nodes, BBSes and stations (`c CALL`, `c CALL via DIGI`), with saved
   stations, saved multi-hop routes through a node network, BBS message sending, and a log of every
@@ -18,7 +19,8 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   position beacons from the phone's GPS (SmartBeaconing) or a fixed spot. Shares positions with
   [APRS2TAK](https://github.com/BubsGarage/APRS2TAK) so they show up in ATAK.
 - **Winlink**: radio email through an RMS gateway over packet, or through the Winlink server over
-  the internet. Inbox, outbox, reply, forward, attachments saved to Downloads, secure login.
+  the internet. Inbox, outbox, reply, forward, secure login. Send photos (shrunk for radio) and
+  files as attachments; save attachments you receive to Downloads.
 - **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
   labels. Tap one to connect. HEARD or `/j` in the terminal.
 - **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
@@ -124,6 +126,7 @@ java -cp build LinkTest stress # 200 random sessions at 25% loss
 java -cp build SessionTest     # terminal, node tracking, routes, BBS messages
 java -cp build KissTest        # KISS framing for Bluetooth TNCs
 java -cp build NetRomTest      # NET/ROM NODES and binary frames in the monitor
+java -cp build AprsPlainTest   # APRS in plain English: positions, weather, messages, objects
 java -cp build HeardTest       # stations heard: direct/via, node/RMS/digi labels, save/load
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions

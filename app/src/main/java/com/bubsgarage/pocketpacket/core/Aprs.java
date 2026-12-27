@@ -1,6 +1,8 @@
 package com.bubsgarage.pocketpacket.core;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -420,6 +422,137 @@ public final class Aprs {
         if (b.length() > 9) b.setLength(9);
         while (b.length() < 9) b.append(' ');
         return b.toString();
+    }
+
+    // ================================================================ plain English
+
+    /**
+     * One plain-English line for a decoded packet, for the monitor and packet log, e.g.
+     * "Car · 33.08317 -117.21450 · 4.8 mi SW · 38 mph SE · En Route · "Heading home"".
+     * myLat/myLon: our position for distance and direction (NaN when unknown).
+     * Null when there's nothing to add (telemetry and packets that aren't APRS).
+     */
+    public static String plain(Report r, double myLat, double myLon) {
+        if (r == null) return null;
+        List<String> p = new ArrayList<>();
+        switch (r.type) {
+            case MESSAGE:
+                return "Message to " + r.to + ": " + r.text + (r.msgId.isEmpty() ? "" : "  (#" + r.msgId + ")");
+            case ACK:
+                return r.source + " confirms message #" + r.msgId + " to " + r.to + " arrived";
+            case REJ:
+                return r.source + " rejected message #" + r.msgId;
+            case STATUS:
+                return r.comment.isEmpty() ? null : "Status: " + r.comment;
+            case TELEMETRY:
+                return null;
+            case OTHER:
+                return null;
+            default:
+                break;
+        }
+        if (r.type == Type.OBJECT || r.type == Type.ITEM) {
+            p.add((r.type == Type.OBJECT ? "Object " : "Item ") + r.name + " from " + r.source
+                    + (r.killed ? " (deleted)" : ""));
+        }
+        if (r.hasPos) {
+            String sym = symbolName(r.symTable, r.symCode);
+            if (sym != null && !sym.isEmpty()) p.add(sym);
+            p.add(String.format(Locale.US, "%.5f %.5f", r.lat, r.lon));
+            if (!Double.isNaN(myLat) && !Double.isNaN(myLon)) {
+                double mi = miles(myLat, myLon, r.lat, r.lon);
+                String d = mi < 10 ? String.format(Locale.US, "%.1f mi", mi) : Math.round(mi) + " mi";
+                p.add(d + " " + compass(bearing(myLat, myLon, r.lat, r.lon)));
+            }
+        }
+        boolean wxPos = r.type == Type.WEATHER && r.hasPos;
+        if (r.speed > 0 && !wxPos) {
+            String sp = Math.round(r.speed * 1.15078) + " mph";
+            if (r.course >= 0) sp += " " + compass(r.course % 360);
+            p.add(sp);
+        }
+        if (r.altitude != Integer.MIN_VALUE) p.add(r.altitude + " ft");
+        if (!r.micEStatus.isEmpty()) p.add(r.micEStatus);
+        String wx = null;
+        if (r.type == Type.WEATHER) {
+            // on a weather station's position the "course/speed" is wind direction/speed (mph)
+            String w = r.comment;
+            if (wxPos && r.course >= 0 && r.speed >= 0) w = String.format(Locale.US, "%03d/%03d", r.course % 360, r.speed) + w;
+            wx = weather(w);
+        }
+        if (wx != null) p.add(wx);
+        else if (!r.comment.trim().isEmpty()) p.add("\"" + r.comment.trim() + "\"");
+        return p.isEmpty() ? null : String.join(" · ", p);
+    }
+
+    /**
+     * Weather fields in plain English: "wind 220° 4 mph gust 5, 77°F, 50%, 990.0 mb, rain 0.00 in/h".
+     * Reads the standard APRS weather letters (c s g t r p P h b) from the start of the text,
+     * with or without a leading DDD/SSS wind pair. Null if there's no weather data.
+     */
+    public static String weather(String w) {
+        if (w == null) return null;
+        String s = w.trim();
+        int dir = -1, spd = -1, gust = -1, temp = Integer.MIN_VALUE, hum = -1, baro = -1, rain = -1;
+        int i = 0;
+        // a positionless report starts with an MDHM time stamp (8 digits)
+        if (s.length() >= 9 && isDigits(s, 0, 8) && !isDigits(s, 8, 9)) s = s.substring(8);
+        if (s.length() >= 7 && s.charAt(3) == '/' && isDigits(s, 0, 3) && isDigits(s, 4, 7)) {
+            dir = Integer.parseInt(s.substring(0, 3));
+            spd = Integer.parseInt(s.substring(4, 7));
+            i = 7;
+        }
+        boolean any = dir >= 0;
+        while (i < s.length()) {
+            char k = s.charAt(i);
+            int len;
+            switch (k) {
+                case 'c': case 's': case 'g': case 't': case 'r': case 'p': case 'P': len = 3; break;
+                case 'h': len = 2; break;
+                case 'b': len = 5; break;
+                default: len = -1; break;
+            }
+            if (len < 0 || i + 1 + len > s.length()) break;
+            String v = s.substring(i + 1, i + 1 + len);
+            i += 1 + len;
+            if (v.matches("[.\\s]+")) continue;              // "..." = no reading
+            int n;
+            try {
+                n = Integer.parseInt(v.trim());
+            } catch (NumberFormatException e) {
+                break;
+            }
+            any = true;
+            switch (k) {
+                case 'c': dir = n; break;
+                case 's': spd = n; break;
+                case 'g': gust = n; break;
+                case 't': temp = n; break;
+                case 'r': rain = n; break;
+                case 'h': hum = n == 0 ? 100 : n; break;
+                case 'b': baro = n; break;
+                default: break;
+            }
+        }
+        if (!any) return null;
+        List<String> o = new ArrayList<>();
+        if (dir >= 0 || spd >= 0) {
+            String wind = "wind";
+            if (dir >= 0) wind += " " + dir + "°";
+            if (spd >= 0) wind += " " + spd + " mph";
+            if (gust >= 0) wind += " gust " + gust;
+            o.add(wind);
+        }
+        if (temp != Integer.MIN_VALUE) o.add(temp + "°F");
+        if (hum >= 0) o.add(hum + "% humidity");
+        if (baro >= 0) o.add(String.format(Locale.US, "%.1f mb", baro / 10.0));
+        if (rain >= 0) o.add(String.format(Locale.US, "rain %.2f in last hour", rain / 100.0));
+        return o.isEmpty() ? null : String.join(", ", o);
+    }
+
+    private static boolean isDigits(String s, int a, int b) {
+        for (int i = a; i < b; i++) if (!Character.isDigit(s.charAt(i))) return false;
+        return true;
     }
 
     // ================================================================ helpers

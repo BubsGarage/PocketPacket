@@ -1065,9 +1065,23 @@ public final class PacketMonitor {
             if (!text.isEmpty()) {
                 for (String l : text.split("\n")) if (!l.trim().isEmpty()) session.add("  " + l, TermSession.Kind.MON);
             }
+            String plain = aprsPlain(f);
+            if (plain != null) session.add("  » " + plain, TermSession.Kind.MON);
             notifyTerminal();
         }
         logFrame(bytes, false);
+    }
+
+    /** APRS packets in plain English (null for anything else), for the monitor and packet log. */
+    String aprsPlain(Ax25Frame f) {
+        try {
+            Aprs.Report r = Aprs.parse(f);
+            if (r == null) return null;
+            android.location.Location me = aprs.position();
+            return Aprs.plain(r, me == null ? Double.NaN : me.getLatitude(), me == null ? Double.NaN : me.getLongitude());
+        } catch (RuntimeException e) {
+            return null;        // a malformed packet just shows raw
+        }
     }
 
     private File heardFile() {

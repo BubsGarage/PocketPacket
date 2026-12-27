@@ -137,6 +137,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private boolean installPending = false;     // waiting for "Allow from this source"
 
     private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5;
+    private static final int REQ_WL_PHOTO = 6, REQ_WL_FILE = 7;     // picking a Winlink attachment
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
     private static final int LOG_ENTRIES = 150;      // how many frames the log screen draws
@@ -915,6 +916,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             if (para.trim().isEmpty()) continue;
             for (String w : wrap(para, W - 2)) {
                 out.add(new TermView.Row().add("  " + w, SEC0, false).noPress());
+            }
+        }
+        // APRS in plain English under the raw text
+        String plain = PacketMonitor.get().aprsPlain(f);
+        if (plain != null) {
+            List<String> pl = wrap(plain, W - 4);
+            for (int i = 0; i < pl.size(); i++) {
+                out.add(new TermView.Row().add(i == 0 ? "  » " : "    ", HOT).add(pl.get(i), HOT, false).noPress());
             }
         }
     }
@@ -2732,7 +2741,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     c.add(button("Reply all", SEC0, () -> composeWinlink(all.get(0),
                             String.join(", ", all.subList(1, all.size())), re(m.subject()), quote(m))));
                 }
-                c.add(button("Forward", SEC0, () -> composeWinlink("", null, "Fw: " + m.subject(), quote(m))));
+                c.add(button("Forward", SEC0, () -> {
+                    nextComposeFiles = new ArrayList<>(m.files);
+                    composeWinlink("", null, "Fw: " + m.subject(), quote(m));
+                }));
                 if (folder.equals(WlMailbox.INBOX)) {
                     c.add(button("Archive", SEC0, () -> {
                         mb.move(WlMailbox.INBOX, WlMailbox.ARCHIVE, mid);
@@ -2748,11 +2760,15 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     List<String> to = new ArrayList<>();
                     for (String t : m.to()) to.add(WlMessage.display(t));
                     editingMid = mid;
+                    nextComposeFiles = new ArrayList<>(m.files);
                     composeWinlink(String.join(", ", to), String.join(", ", cc), m.subject(), m.bodyText());
                 }));
                 break;
             default:
-                c.add(button("Forward", SEC0, () -> composeWinlink("", null, "Fw: " + m.subject(), quote(m))));
+                c.add(button("Forward", SEC0, () -> {
+                    nextComposeFiles = new ArrayList<>(m.files);
+                    composeWinlink("", null, "Fw: " + m.subject(), quote(m));
+                }));
                 break;
         }
         c.add(button("Delete", ALERT, () -> confirm("Delete this message?", () -> {
@@ -2801,7 +2817,23 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     private String editingMid;     // outbox message being edited (replaced on save)
 
+    // attachments for the message being written
+    static final String KEY_WL_PHOTO = "wlPhotoSize";   // 0 small, 1 medium, 2 large
+    private static final int[] PHOTO_PX = {640, 1024, 1600};
+    private static final int[] PHOTO_Q = {55, 65, 75};
+    private static final String[] PHOTO_NAME = {"Small", "Medium", "Large"};
+    /** Winlink's usual limit for a whole message; bigger ones may be refused. */
+    private static final int WL_SIZE_WARN = 120 * 1024;
+    private static final int FILE_MAX = 2 * 1024 * 1024;
+    private final List<WlMessage.Attachment> composeFiles = new ArrayList<>();
+    private List<WlMessage.Attachment> nextComposeFiles = null;    // carried into the next compose (edit, forward)
+    private Runnable composeRefresh = null;                         // redraws the compose window's buttons
+    private boolean attachBusy = false;
+
     private void composeWinlink(String toInit, String ccInit, String subjInit, String bodyInit) {
+        composeFiles.clear();
+        if (nextComposeFiles != null) composeFiles.addAll(nextComposeFiles);
+        nextComposeFiles = null;
         final Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(this);
@@ -2838,8 +2870,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         box.addView(subj, full);
         box.addView(body, full);
 
-        TermView buttons = new TermView(this, regular, bold);
-        List<TermView.Row> br = new ArrayList<>();
+        final TermView buttons = new TermView(this, regular, bold);
+        final List<TermView.Row> br = new ArrayList<>();
         TermView.Row save = new TermView.Row().add(" ► ", HOT).add("[ PUT IN OUTBOX ]", HOT);
         save.tap = c -> {
             List<String> tos = splitAddresses(to.getText().toString());
@@ -2859,8 +2891,12 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 return;
             }
             String bd = body.getText().toString();
-            if (bd.trim().isEmpty()) {
+            if (bd.trim().isEmpty() && composeFiles.isEmpty()) {
                 showMessage("The message is empty", ALERT);
+                return;
+            }
+            if (attachBusy) {
+                showMessage("Still getting the attachment ready", ALERT);
                 return;
             }
             String me = wlCall();
@@ -2869,6 +2905,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 return;
             }
             WlMessage m = WlMessage.create(me, tos, ccs, sj, bd, System.currentTimeMillis());
+            for (WlMessage.Attachment a : composeFiles) m.addFile(a.name, a.data);
             try {
                 wl().mailbox.save(WlMailbox.OUTBOX, m);
                 if (editingMid != null) wl().mailbox.delete(WlMailbox.OUTBOX, editingMid);
@@ -2877,6 +2914,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 return;
             }
             editingMid = null;
+            composeRefresh = null;
+            composeFiles.clear();
             d.dismiss();
             int size = Lzhuf.compress(m.toBytes()).length;
             showMessage("In the outbox (" + size + " bytes compressed, about " + Math.max(1, size / 80)
@@ -2886,18 +2925,30 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         TermView.Row cancel = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
         cancel.tap = c -> {
             editingMid = null;
+            composeRefresh = null;
+            composeFiles.clear();
             d.dismiss();
         };
-        br.add(save);
-        br.add(cancel);
-        buttons.setTheme(theme, false);
-        buttons.setContent(br, null);
+        composeRefresh = () -> {
+            br.clear();
+            addAttachmentRows(br);
+            br.add(new TermView.Row().noPress());
+            br.add(save);
+            br.add(cancel);
+            buttons.setTheme(theme, false);
+            buttons.setContent(br, null);
+        };
+        composeRefresh.run();
         box.addView(buttons);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
         d.setContentView(sv);
-        d.setOnCancelListener(x -> editingMid = null);
+        d.setOnCancelListener(x -> {
+            editingMid = null;
+            composeRefresh = null;
+            composeFiles.clear();
+        });
         Window win = d.getWindow();
         if (win != null) {
             win.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
@@ -2912,6 +2963,179 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             body.requestFocus();
             body.setSelection(0);
         }
+    }
+
+    /** The compose window's attachment list, size and airtime, and the attach buttons. */
+    private void addAttachmentRows(List<TermView.Row> br) {
+        int total = 0;
+        for (WlMessage.Attachment a : composeFiles) total += a.data.length;
+        if (!composeFiles.isEmpty()) {
+            br.add(new TermView.Row().noPress());
+            for (final WlMessage.Attachment a : new ArrayList<>(composeFiles)) {
+                TermView.Row r = new TermView.Row().add(" ◊ ", HOT)
+                        .add(pad(fit(a.name, COLS - 22), COLS - 21), SEC0, false)
+                        .add(pad(sizeText(a.data.length), 7), SUB).add("[ X ]", DIM);
+                r.tap = c -> {
+                    composeFiles.remove(a);
+                    if (composeRefresh != null) composeRefresh.run();
+                    showMessage("Removed " + a.name, DIM);
+                };
+                r.pressTok = SEC0;
+                br.add(r);
+            }
+            int secs = Math.max(1, total / 80);
+            String air = secs < 90 ? secs + " s" : (secs + 30) / 60 + " min";
+            br.add(new TermView.Row().add("   " + composeFiles.size() + " attached · " + sizeText(total)
+                    + " · about " + air + " by radio", total > WL_SIZE_WARN ? ALERT : DIM, false).noPress());
+            if (total > WL_SIZE_WARN) {
+                br.add(new TermView.Row().add("   Over 120 KB: Winlink may refuse it", ALERT, false).noPress());
+            }
+        }
+        br.add(new TermView.Row().noPress());
+        if (attachBusy) {
+            br.add(new TermView.Row().add("   Getting the attachment ready ...", HOT).noPress());
+        } else {
+            TermView.Row ph = new TermView.Row().add(" ► ", HOT).add("[ ATTACH PHOTO ]", HOT);
+            ph.tap = c -> pickAttachment(true);
+            br.add(ph);
+        }
+        final int ps = Math.max(0, Math.min(2, prefs.getInt(KEY_WL_PHOTO, 0)));
+        TermView.Row sz = new TermView.Row().add("   Photo size  ", SEC0, false)
+                .add("◄ " + PHOTO_NAME[ps] + " (" + PHOTO_PX[ps] + " px) ►", HOT);
+        sz.tap = c -> {
+            prefs.edit().putInt(KEY_WL_PHOTO, (ps + 1) % PHOTO_PX.length).apply();
+            if (composeRefresh != null) composeRefresh.run();
+        };
+        sz.pressTok = SEC0;
+        br.add(sz);
+        if (!attachBusy) {
+            TermView.Row fl = new TermView.Row().add(" ► ", HOT).add("[ ATTACH FILE ]", SEC0);
+            fl.tap = c -> pickAttachment(false);
+            br.add(fl);
+        }
+    }
+
+    private static String sizeText(int n) {
+        return n < 1024 ? n + " B" : (n + 512) / 1024 + " KB";
+    }
+
+    private void pickAttachment(boolean photo) {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(photo ? "image/*" : "*/*");
+        try {
+            startActivityForResult(Intent.createChooser(i, photo ? "Attach a photo" : "Attach a file"),
+                    photo ? REQ_WL_PHOTO : REQ_WL_FILE);
+        } catch (Exception e) {
+            showMessage("No app on this phone can pick files", ALERT);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_WL_PHOTO && requestCode != REQ_WL_FILE) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        final boolean photo = requestCode == REQ_WL_PHOTO;
+        final int ps = Math.max(0, Math.min(2, prefs.getInt(KEY_WL_PHOTO, 0)));
+        attachBusy = true;
+        if (composeRefresh != null) composeRefresh.run();
+        new Thread(() -> {
+            WlMessage.Attachment a = null;
+            String err = null;
+            try {
+                String name = displayName(uri);
+                if (photo) a = shrinkPhoto(uri, name, PHOTO_PX[ps], PHOTO_Q[ps]);
+                else a = new WlMessage.Attachment(name, readAll(uri, FILE_MAX));
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "couldn't read it" : e.getMessage();
+            }
+            final WlMessage.Attachment fa = a;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                attachBusy = false;
+                if (fa != null && composeRefresh != null) {
+                    composeFiles.add(fa);
+                    showMessage("Attached " + fa.name + " (" + sizeText(fa.data.length) + ")", HOT);
+                } else if (ferr != null) {
+                    showMessage("Couldn't attach: " + ferr, ALERT);
+                }
+                if (composeRefresh != null) composeRefresh.run();
+            });
+        }, "wl-attach").start();
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (android.database.Cursor c = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+        } catch (RuntimeException ignored) {
+            // fall back below
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String last = uri.getLastPathSegment();
+            name = last == null ? "attachment" : last;
+        }
+        return name;
+    }
+
+    private byte[] readAll(Uri uri, int max) throws java.io.IOException {
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new java.io.IOException("couldn't open it");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > max) throw new java.io.IOException("it's over " + (max / 1024 / 1024) + " MB, too big for Winlink");
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** A photo made small enough for radio: longest side maxPx, upright (EXIF), JPEG at quality q. */
+    private WlMessage.Attachment shrinkPhoto(Uri uri, String name, int maxPx, int q) throws java.io.IOException {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            android.graphics.BitmapFactory.decodeStream(in, null, o);
+        }
+        if (o.outWidth <= 0 || o.outHeight <= 0) throw new java.io.IOException("that isn't a picture this phone can read");
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= maxPx) sample *= 2;
+        android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+        o2.inSampleSize = sample;
+        android.graphics.Bitmap bm;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            bm = android.graphics.BitmapFactory.decodeStream(in, null, o2);
+        }
+        if (bm == null) throw new java.io.IOException("that isn't a picture this phone can read");
+        int rot = 0;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in != null) {
+                int or = new android.media.ExifInterface(in).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL);
+                rot = or == android.media.ExifInterface.ORIENTATION_ROTATE_90 ? 90
+                        : or == android.media.ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                        : or == android.media.ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+            }
+        } catch (Exception ignored) {
+            // no EXIF: leave it as it is
+        }
+        float scale = Math.min(1f, (float) maxPx / Math.max(bm.getWidth(), bm.getHeight()));
+        android.graphics.Matrix mx = new android.graphics.Matrix();
+        mx.postScale(scale, scale);
+        if (rot != 0) mx.postRotate(rot);
+        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), mx, true);
+        java.io.ByteArrayOutputStream jpg = new java.io.ByteArrayOutputStream();
+        out.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, jpg);
+        if (out != bm) out.recycle();
+        bm.recycle();
+        String base = name;
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) base = base.substring(0, dot);
+        return new WlMessage.Attachment(base + ".jpg", jpg.toByteArray());
     }
 
     static List<String> splitAddresses(String s) {

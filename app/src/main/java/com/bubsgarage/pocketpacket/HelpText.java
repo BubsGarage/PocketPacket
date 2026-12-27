@@ -219,8 +219,13 @@ final class HelpText {
             "- WINLINK 6 does the same over Wi-Fi or mobile data, no radio needed. Handy to "
                     + "test your account, or to get mail when the radio's packed away.",
             "- New mail pops up as a notification. Attachments can be saved to Downloads.",
+            "- To send a photo, tap ATTACH PHOTO while writing. PocketPacket shrinks it first: "
+                    + "Small (640 px) is usually 30 to 60 KB. Photo size switches to Medium or Large. "
+                    + "ATTACH FILE sends any other file as it is. Tap a file's [ X ] to take it off.",
+            "- The message window shows the total size and roughly how long it takes by radio. "
+                    + "Winlink may refuse messages over 120 KB.",
             "> 1200 baud moves about 100 bytes a second, less through digipeaters. Keep "
-                    + "messages short; a photo can take many minutes.",
+                    + "messages short; a photo can take several minutes. By internet it's seconds.",
             "",
             "# YOUR PASSWORD",
             "Winlink uses secure login: the gateway sends a challenge and PocketPacket answers "
@@ -259,6 +264,9 @@ final class HelpText {
             "3. Check APRS 7 (your APRS call). It starts as your terminal call, for example N0CALL-7. "
                     + "-7 is the usual SSID for a handheld, -9 for a car.",
             "4. Start the monitor (MONITOR 1). Stations show up in APRS 1 as they're heard.",
+            "- In the packet log and the terminal monitor, each APRS packet gets a plain-English "
+                    + "line under it (» ...): position, distance and direction from you, speed, "
+                    + "status, weather, or the message text.",
             "5. Tap Beacon now (APRS 3) to send your position. Look yourself up on aprs.fi to see if "
                     + "a digipeater or iGate heard you.",
             "",

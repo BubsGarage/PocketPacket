@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8
+- APRS in plain English: in the packet log and the terminal monitor, each APRS packet gets a line
+  under the raw text, like "» Car · 33.08317 -117.21450 · 4.1 mi SW · 37 mph SE · "Monitoring
+  146.730"". Covers positions (Mic-E too), objects and items, weather, status, messages and acks.
+- Winlink: send photos and files. ATTACH PHOTO shrinks a picture for radio first (Small 640 px,
+  Medium 1024 px or Large 1600 px, turned upright); ATTACH FILE sends any file up to 2 MB as it is.
+  The message window shows the total size and about how long it takes by radio, and warns over
+  120 KB. Editing an outbox message or forwarding one keeps its attachments.
+
 ## 1.7
 - Autocorrect in the terminal, for chatting: CONFIG 0, the ABC quick key (while connected) or /ac
   turns the keyboard's autocorrect and suggestions on or off. It stays off by default so call signs
