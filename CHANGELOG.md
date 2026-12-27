@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7
+- Autocorrect in the terminal, for chatting: CONFIG 0, the ABC quick key (while connected) or /ac
+  turns the keyboard's autocorrect and suggestions on or off. It stays off by default so call signs
+  and node commands aren't "corrected". The setting is remembered.
+
 ## 1.6
 - Saved Winlink gateways: WINLINK 7 now opens a list of gateways. Add as many as you like (call sign, optional
   "via" digipeaters and a # note such as the frequency) and tap one to use it. The gateway you had set is

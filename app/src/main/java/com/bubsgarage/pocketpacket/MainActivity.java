@@ -116,6 +116,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String REPO = "BubsGarage/PocketPacket";
 
     // update check (GitHub releases)
+    static final String KEY_AUTOCORRECT = "autocorrect"; // keyboard autocorrect/suggestions in the terminal (default off)
     static final String KEY_UPD_AUTO = "updAuto";       // check once a day when the app opens (default on)
     static final String KEY_UPD_LAST = "updLast";       // when we last asked GitHub (ms)
     static final String KEY_UPD_VER = "updVer";         // newest version GitHub has ("1.1")
@@ -782,6 +783,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
             render(false);
         }));
+        boolean ac = autocorrect();
+        cf.add(item(s1, 0, "Autocorrect (terminal)", SEC0, ac ? "[ON]" : "[OFF]", ac ? HOT : DIM, c -> toggleAutocorrect()));
 
         section(rows, s1, 'C', "CONFIG", cf);
 
@@ -926,7 +929,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     /** Commands the terminal handles itself; any other /command goes to the station. */
     private static final String[] OUR_CMDS = {"/c", "/connect", "/d", "/disc", "/disconnect", "/b", "/bye",
-            "/s", "/stations", "/m", "/mon", "/monitor", "/j", "/heard", "/call", "/clear", "/cls", "/h", "/help", "/?",
+            "/s", "/stations", "/m", "/mon", "/monitor", "/j", "/heard", "/call", "/clear", "/cls", "/ac", "/h", "/help", "/?",
             "/r", "/route", "/routes", "/stop", "/msg", "/logs"};
 
     private static final String[] TERM_HELP = {
@@ -944,6 +947,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             "  /j  [15m|1h|6h|all]  stations heard",
             "  /call CALL-SSID  this terminal's call",
             "  /clear           clear the screen",
+            "  /ac              keyboard autocorrect on/off",
             "Any other /command (like /ex) goes to the",
             "station you're connected to. // sends a",
             "line starting with /. ▲ ▼ bring back",
@@ -1101,7 +1105,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     /** Quick keys change with the situation; tap by column. */
     private static final String[] QUICK_IDLE = {"CONN", "ROUTES", "STATIONS", "▲", "MON", "HEARD"};
-    private static final String[] QUICK_CONNECTED = {"BYE", "?", "/EX", "▲", "▼", "MSG", "DISC"};
+    private static final String[] QUICK_CONNECTED = {"BYE", "?", "/EX", "▲", "▼", "MSG", "ABC", "DISC"};
     private static final String[] QUICK_SCRIPT = {"STOP", "▲", "▼", "MON", "DISC"};
 
     private void renderInputBar() {
@@ -1132,6 +1136,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         for (int i = 0; i < QUICK.length; i++) {
             starts[i] = col;
             boolean lit = (QUICK[i].equals("MON") && m.termMonitor())
+                    || (QUICK[i].equals("ABC") && autocorrect())
                     || QUICK[i].equals("STOP") || (QUICK[i].equals("DISC") && !lk.isIdle());
             r.add("[", DIM).add(QUICK[i], lit ? HOT : SEC0, true).add(i == QUICK.length - 1 ? "]" : "] ", DIM);
             col += QUICK[i].length() + 3;
@@ -1220,14 +1225,36 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         inputRow.setBackground(bg);
     }
 
+    private boolean autocorrect() {
+        return prefs.getBoolean(KEY_AUTOCORRECT, false);
+    }
+
+    /** CONFIG 0, the ABC quick key and /ac: the keyboard's autocorrect and suggestions in the terminal. */
+    private void toggleAutocorrect() {
+        boolean on = !autocorrect();
+        prefs.edit().putBoolean(KEY_AUTOCORRECT, on).apply();
+        if (screen.equals("term") && input != null) applyInputType(passwordPrompt());
+        render(false);
+        showMessage(on ? "Autocorrect ON: good for chatting. Watch call signs and commands (ABC turns it off)"
+                : "Autocorrect OFF: call signs and commands stay as typed", HOT);
+    }
+
     /**
-     * No autocorrect or suggestions (they "fix" call signs and node commands): the visible-password
-     * variation is the one every keyboard honours. The box wraps up to 4 lines as you type, and
+     * Autocorrect off (the default): no suggestions, because they "fix" call signs and node commands.
+     * The visible-password variation is the one every keyboard honours.
+     * Autocorrect on (CONFIG 0, ABC, /ac): normal typing with suggestions and capitalised sentences,
+     * for chatting. Passwords never get suggestions. The box wraps up to 4 lines as you type, and
      * Enter still sends because the input type stays single-line.
      */
     private void applyInputType(boolean secret) {
-        int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        int type;
+        if (!secret && autocorrect()) {
+            type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        } else {
+            type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        }
         if (input.getInputType() != type) {
             int sel = input.getSelectionEnd();
             input.setInputType(type);
@@ -1291,6 +1318,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "▲": histStep(-1); break;
             case "▼": histStep(1); break;
             case "MSG": composeMessage(); break;
+            case "ABC": toggleAutocorrect(); break;
             case "STOP": command("/stop"); break;
             case "ROUTES": go("routes"); break;
             case "CONN":
@@ -1456,6 +1484,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 printHeard(ses, win);
                 break;
             }
+            case "/ac":
+                toggleAutocorrect();
+                break;
             case "/clear": case "/cls":
                 ses.clear();
                 break;
