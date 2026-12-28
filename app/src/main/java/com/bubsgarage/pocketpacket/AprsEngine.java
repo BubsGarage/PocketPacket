@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -220,6 +221,11 @@ public final class AprsEngine {
     private final LocationListener gpsListener = new LocationListener() {
         @Override
         public void onLocationChanged(Location l) {
+            // Several sources report (fused, GPS, network). A rough network fix doesn't replace a better one
+            // that is still fresh (under 15 s old).
+            Location g = gps;
+            if (g != null && SystemClock.elapsedRealtime() - gpsAt < 15_000 && g.hasAccuracy()
+                    && (!l.hasAccuracy() || l.getAccuracy() > g.getAccuracy())) return;
             gps = l;
             gpsAt = SystemClock.elapsedRealtime();
         }
@@ -252,20 +258,33 @@ public final class AprsEngine {
         if (lm == null) return;
         try {
             if (want) {
-                for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
-                    if (!lm.getAllProviders().contains(p)) continue;
-                    Location last = lm.getLastKnownLocation(p);
-                    if (last != null && System.currentTimeMillis() - last.getTime() < 120_000
-                            && (gps == null || last.getTime() > gps.getTime())) {
-                        gps = last;
-                        gpsAt = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - last.getTime());
+                // Each source on its own: with "approximate" location only, asking for GPS throws, and that
+                // used to stop the network and fused sources from being asked at all ("No GPS fix" forever).
+                // The fused source (Android 12+) is the one Google Maps uses: GPS, Wi-Fi and cell together.
+                boolean any = false;
+                String[] ps = Build.VERSION.SDK_INT >= 31
+                        ? new String[]{LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}
+                        : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
+                for (String p : ps) {
+                    try {
+                        if (!lm.getAllProviders().contains(p)) continue;
+                        Location last = lm.getLastKnownLocation(p);
+                        if (last != null && System.currentTimeMillis() - last.getTime() < 120_000
+                                && (gps == null || last.getTime() > gps.getTime())) {
+                            gps = last;
+                            gpsAt = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - last.getTime());
+                        }
+                        lm.requestLocationUpdates(p, 5000, 0, gpsListener, Looper.getMainLooper());
+                        any = true;
+                    } catch (SecurityException | IllegalArgumentException e) {
+                        // this source isn't allowed or isn't there: the others still run
                     }
-                    lm.requestLocationUpdates(p, 5000, 0, gpsListener, Looper.getMainLooper());
                 }
+                gpsOn = any;
             } else {
                 lm.removeUpdates(gpsListener);
+                gpsOn = false;
             }
-            gpsOn = want;
         } catch (SecurityException e) {
             gpsOn = false;
         }

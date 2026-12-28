@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1
+- GPS: PocketPacket now asks every location source on its own, including Android's fused location (the
+  one Google Maps uses). Before, a phone set to "approximate" location only, or one where GPS couldn't
+  be asked, never got a position and kept saying "No GPS fix yet".
+- CHECKS shows "approximate only" when the phone gives PocketPacket rough location, with a note to allow
+  Precise for GPS beacons.
+
 ## 1.8
 - APRS in plain English: in the packet log and the terminal monitor, each APRS packet gets a line
   under the raw text, like "» Car · 33.08317 -117.21450 · 4.1 mi SW · 37 mph SE · "Monitoring

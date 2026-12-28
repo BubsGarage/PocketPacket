@@ -4306,7 +4306,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             if (fixed) {
                 out.add(new Check("Position", "fixed", ST_OK, null));
             } else {
-                out.add(new Check("Location", loc ? "allowed" : "not allowed", loc ? ST_OK : ST_FAIL, loc ? null : "loc"));
+                boolean precise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                out.add(new Check("Location", !loc ? "not allowed" : precise ? "allowed" : "approximate only",
+                        !loc ? ST_FAIL : precise ? ST_OK : ST_INFO, loc ? null : "loc"));
                 String g = PacketMonitor.get().aprs.gpsState();
                 boolean ok = g.startsWith("±") || g.equals("fix");
                 out.add(new Check("GPS", g, ok ? ST_OK : ST_INFO, null));
@@ -4633,7 +4635,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             applyAprsSettings();
             if (locationOk()) {
                 if (PacketMonitor.get().isRunning()) MonitorService.start(this);   // add GPS to the service
-                showMessage("Location allowed: GPS beacons on", HOT);
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                    showMessage("Location allowed: GPS beacons on", HOT);
+                else
+                    showMessage("Approximate location only: beacons can be a mile or more off. Allow Precise for GPS", ALERT);
             } else {
                 showMessage("No location: set a fixed position (APRS 5) to beacon", ALERT);
             }
