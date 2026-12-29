@@ -56,6 +56,8 @@ public final class AprsEngine {
     volatile String rate = "smart";       // "off", "smart", or minutes
     volatile double fixedLat = Double.NaN, fixedLon = Double.NaN;
     volatile boolean tak = true;
+    /** The mode was switched from the widget and the radio may still be on the other frequency: send nothing on our own. */
+    volatile boolean hold;
 
     final AprsStations stations = new AprsStations();
     final AprsMessenger messenger;
@@ -119,7 +121,7 @@ public final class AprsEngine {
 
     /** Called about every 50 ms from the radio thread. */
     void tick() {
-        if (!enabled) return;
+        if (!enabled || hold) return;
         messenger.tick();
         if ("off".equals(rate) || call.isEmpty()) return;
         Location l = position();

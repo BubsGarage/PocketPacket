@@ -1088,6 +1088,14 @@ public final class PacketMonitor {
         return appCtx == null ? null : new File(appCtx.getFilesDir(), "heard.txt");
     }
 
+    /** For PocketCommander, which can ask before any screen has been open. */
+    void loadHeardOnce(Context c) {
+        synchronized (this) {
+            if (appCtx == null) appCtx = c.getApplicationContext();
+        }
+        loadHeard();
+    }
+
     private synchronized void loadHeard() {
         if (heardLoaded || appCtx == null) return;
         heardLoaded = true;

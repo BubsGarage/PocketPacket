@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+- Works with PocketCommander, the HRL widget app: turn the radio on and off, switch between packet and APRS, send a
+  beacon and see who was heard, from the Home Screen.
+- After switching modes from the widget, PocketPacket sends nothing on its own until you confirm the radio is on the
+  new frequency.
+
 ## 2.1.0
 - Weather by APRS message: APRS 2, Weather request. Pick WXBOT (US forecasts), WXYO (worldwide) or WXNOW
   (weather stations nearest you), a place and what you want. PocketPacket shows the exact message and sends it

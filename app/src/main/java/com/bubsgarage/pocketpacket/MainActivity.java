@@ -252,6 +252,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         } else if (inbox) {
             booted = true;
             openInbox();
+        } else if (getIntent() != null && getIntent().getBooleanExtra(CommanderHost.EXTRA_TERM, false)) {
+            booted = true;
+            openTerm();
         } else if (!booted) {
             booted = true;
             startBoot();
@@ -265,14 +268,23 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         super.onNewIntent(intent);
         String chat = intent.getStringExtra(AprsEngine.EXTRA_CHAT);
         boolean inbox = intent.getBooleanExtra(WinlinkEngine.EXTRA_INBOX, false);
-        if (chat != null || inbox) {
+        boolean term = intent.getBooleanExtra(CommanderHost.EXTRA_TERM, false);
+        if (chat != null || inbox || term) {
             if (booting) {
                 booting = false;
                 handler.removeCallbacks(bootTick);
             }
             if (chat != null) openChat(chat);
-            else openInbox();
+            else if (inbox) openInbox();
+            else openTerm();
         }
+    }
+
+    /** The terminal, from PocketCommander's widget. */
+    private void openTerm() {
+        stack.clear();
+        screen = "main";
+        go("term");
     }
 
     private void openInbox() {
@@ -349,7 +361,12 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     refreshHeaderOnly();
                 }
                 renderFooter();
-                checkAprsRegion();
+                if (PacketMonitor.get().aprs.hold) {     // switched from the widget and not confirmed there
+                    RadioSetup.hold(MainActivity.this, false);
+                    frequencyReminder(aprsMode());
+                } else {
+                    checkAprsRegion();
+                }
             }
             handler.postDelayed(this, 1000);
         }
@@ -390,6 +407,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         RadioHandoff.setScreen(null);
         PacketMonitor.get().setListener(null);
         PacketMonitor.get().saveHeard(true);
+        CommanderLink.push(this);
         wl().setListener(null);
         try {
             unregisterReceiver(usbReceiver);
@@ -978,12 +996,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     };
 
     String termCall() {
-        String t = prefs.getString(KEY_TERMCALL, "");
-        if (!t.isEmpty()) return t;
-        String c = call();
-        if (c.isEmpty()) return "";
-        int dash = c.indexOf('-');
-        return (dash > 0 ? c.substring(0, dash) : c) + "-7";
+        return RadioSetup.termCall(prefs);
     }
 
     private boolean rtsPtt() {
@@ -991,10 +1004,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void applyRadioSettings() {
-        PacketMonitor.get().configure(this, prefs.getInt(KEY_TXDELAY, 300), prefs.getInt(KEY_TXTAIL, 40),
-                prefs.getInt(KEY_TXLEVEL, 50), rtsPtt(), rxSource());
-        PacketMonitor.get().configureLink(btLink(), prefs.getString(KEY_BTADDR, ""), prefs.getString(KEY_BTNAME, ""),
-                prefs.getBoolean(KEY_BTLE, false));
+        RadioSetup.applyRadio(this);
     }
 
     private boolean btLink() {
@@ -4161,8 +4171,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     String aprsCall() {
-        String c = prefs.getString(KEY_ACALL, "");
-        return c.isEmpty() ? termCall() : c;
+        return RadioSetup.aprsCall(prefs);
     }
 
     private String aprsSym() {
@@ -4189,24 +4198,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void applyAprsSettings() {
-        AprsEngine a = PacketMonitor.get().aprs;
-        a.enabled = aprsMode();
-        a.setCall(aprsCall());
-        // the first time, start somewhere past the numbers older versions used every time (1, 2, 3 ...)
-        int id = prefs.getInt(KEY_AMSGID, 0);
-        a.messenger.startIdAt(id > 0 ? id : 100 + new java.util.Random().nextInt(900));
-        String path = prefs.getString(KEY_APATH, DEFAULT_PATH).trim().toUpperCase(Locale.US);
-        a.path = path.isEmpty() ? new String[0] : path.split("\\s*,\\s*");
-        String sym = aprsSym();
-        a.symTable = sym.charAt(0);
-        a.symCode = sym.charAt(1);
-        a.comment = prefs.getString(KEY_ACOMMENT, "PocketPacket");
-        a.rate = aprsRate();
-        double[] f = parseLatLon(prefs.getString(KEY_AFIXED, ""));
-        a.fixedLat = f == null ? Double.NaN : f[0];
-        a.fixedLon = f == null ? Double.NaN : f[1];
-        a.tak = prefs.getBoolean(KEY_ATAK, true);
-        a.updateGps(this, PacketMonitor.get().isRunning());
+        RadioSetup.applyAprs(this);
     }
 
     private boolean locationOk() {
@@ -4241,6 +4233,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     private void toggleMode(boolean remind) {
         boolean aprs = !aprsMode();
+        RadioSetup.hold(this, false);          // the pop-up below does that job here
         prefs.edit().putString(KEY_MODE, aprs ? "aprs" : "packet").apply();
         applyAprsSettings();
         if (aprs && !locationOk() && parseLatLon(prefs.getString(KEY_AFIXED, "")) == null) {
