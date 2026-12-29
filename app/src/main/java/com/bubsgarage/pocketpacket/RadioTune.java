@@ -37,6 +37,7 @@ final class RadioTune {
     static final long IDLE_BACK = 60_000;                     // how long after a session the radio goes back
     private static final long QUIET = 2500;                   // no frames sent for this long before retuning
     private static final String KEY_BEFORE = "tuneBefore:";   // + the radio's address: how it was before tuning
+    private static final String KEY_SEEN = "tuneSeen:";       // + the address: the packet channels in each group
     private static final String KEY_TURNS = "tuneTurns:";     // + the address: one Bluetooth link at a time
     private static final long TURN_MAX = 180_000;             // a question left open: the KISS link comes back anyway
     static final String APRS = "APRS";
@@ -58,6 +59,26 @@ final class RadioTune {
         return instance;
     }
 
+    // ================================================================ the tuning log
+
+    private static final java.util.ArrayDeque<String> LOG = new java.util.ArrayDeque<>();
+
+    /** One line for the tuning log: what was tried and what the radio said. Shared by the user when it doesn't work. */
+    static void log(String s) {
+        String t = new java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new java.util.Date());
+        synchronized (LOG) {
+            LOG.add(t + "  " + s);
+            while (LOG.size() > 600) LOG.remove();
+        }
+        Log.i(TAG, "tune: " + s);
+    }
+
+    static String logText() {
+        synchronized (LOG) {
+            return String.join("\n", LOG);
+        }
+    }
+
     private final Context ctx;
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -70,6 +91,8 @@ final class RadioTune {
     private volatile boolean hurry;                 // another app is waiting for the radio
     private volatile int holdNo;                    // counts holdBack(), so an old letGo() can't undo a newer one
     private boolean lookOk;                         // worker: the user checked the screen themselves
+    private volatile boolean keyed;                 // the radio has been seen transmitting since it was tuned
+    private volatile boolean watchingTx;
     private int silent;                             // worker: checks in a row without an answer
     private volatile String addr = "";
     private volatile long tunedHz;                  // 0 = not tuned by us
@@ -180,6 +203,7 @@ final class RadioTune {
 
     /** Reads the radio and says what tuning would change. */
     void plan(long hz, Result<RadioTuner.Plan> r) {
+        log("---- " + GatewayList.mhz(hz));
         run(r, () -> tuner().plan(hz));
     }
 
@@ -222,6 +246,7 @@ final class RadioTune {
                 v = job.call();
             } catch (RadioTuner.TuneException | java.io.IOException e) {
                 err = e.getMessage();
+                log("didn't work: " + err);
             } catch (Exception e) {
                 Log.w(TAG, "tune", e);
                 err = "something went wrong (" + e.getClass().getSimpleName() + ")";
@@ -251,7 +276,7 @@ final class RadioTune {
                 closeControl();
             }
             return true;
-        }, 40_000);
+        }, 70_000);
         opening = false;
         SystemClock.sleep(800);                        // the radio needs a moment between links
         tell(err == null ? "The radio is back how it was (it had been left on " + on + ")"
@@ -320,6 +345,7 @@ final class RadioTune {
     }
 
     private void tell(String text, boolean bad) {
+        log(text);
         PacketMonitor.get().tuneNotice(text, bad);
     }
 
@@ -343,6 +369,16 @@ final class RadioTune {
             public void clear() {
                 prefs.edit().remove(key).apply();
             }
+
+            @Override
+            public String loadSeen() {
+                return prefs.getString(KEY_SEEN + address, null);
+            }
+
+            @Override
+            public void saveSeen(String s) {
+                prefs.edit().putString(KEY_SEEN + address, s).apply();
+            }
         };
     }
 
@@ -351,7 +387,7 @@ final class RadioTune {
         String a = addr;
         PacketMonitor m = PacketMonitor.get();
         if (a.isEmpty() || !(m.tncOpen() || inTurn || opening || ending)) throw new java.io.IOException("not connected");
-        if (ctl != null && ctl.up()) return new RadioTuner(ctl, journal(a));
+        if (ctl != null && ctl.up()) return new RadioTuner(ctl, journal(a), RadioTune::log);
         closeControl();
         // the monitor already has the radio; this makes sure no other HRL app does, like every new connection
         String other = RadioHandoff.claimQuietly(ctx, a, m.btName());
@@ -365,27 +401,37 @@ final class RadioTune {
             String err = c.open(ctx, d != null ? d : ad.getRemoteDevice(a), 6);
             if (err == null) {
                 ctl = c;
-                return new RadioTuner(ctl, journal(a));
+                return new RadioTuner(ctl, journal(a), RadioTune::log);
             }
-            Log.w(TAG, "both links at once: " + err + "; taking turns from now on");
+            log("both links at once: no. Taking turns from now on");
             prefs.edit().putBoolean(KEY_TURNS + a, true).apply();
         }
         if (m.tncOpen()) {
             // while the monitor closes down, its thread is waiting for us and can't step aside
             if (ending || !m.stepAside()) throw new java.io.IOException("the packet link didn't make room");
             inTurn = true;
+            log("packet link closed for tuning");
         }
         turnAt = SystemClock.elapsedRealtime();
-        Thread.sleep(700);                             // the radio needs a moment before it can be found again
-        BluetoothDevice found = RadioControl.find(ad, a, 8000);
-        RadioControl c = new RadioControl();
-        String err = c.open(ctx, found != null ? found : ad.getRemoteDevice(a), 10);
-        if (err != null) {
+        RadioControl c = null;
+        String err = null;
+        for (int i = 0; i < 3; i++) {                  // like PocketRepeater: found in a scan. Its address as it is, second
+            Thread.sleep(1200);                        // the radio needs a moment before it can be found again
+            if (i > 0 && (hurry || ending && !takesTurns())) break;
+            BluetoothDevice found = i == 1 ? null : RadioControl.find(ad, a, 8000);
+            if (i == 2 && found == null) break;
+            log("tuning link: try " + (i + 1) + (found != null ? ", found in the scan" : ", by address"));
+            c = new RadioControl();
+            err = c.open(ctx, found != null ? found : ad.getRemoteDevice(a), 12);
+            if (err == null) break;
+            c = null;
+        }
+        if (c == null) {
             endTurn();
-            throw new java.io.IOException(err);
+            throw new java.io.IOException(err == null ? "the radio wasn't found" : err);
         }
         ctl = c;
-        return new RadioTuner(ctl, journal(a));
+        return new RadioTuner(ctl, journal(a), RadioTune::log);
     }
 
     /** Gives the radio back to the KISS link. True if that link is open. */
@@ -393,7 +439,9 @@ final class RadioTune {
         if (!inTurn) return PacketMonitor.get().tncOpen();
         closeControl();
         try {
-            return PacketMonitor.get().comeBack();
+            boolean ok = PacketMonitor.get().comeBack();
+            log(ok ? "packet link is back" : "packet link didn't come back");
+            return ok;
         } catch (InterruptedException e) {
             return false;
         } finally {
@@ -407,6 +455,7 @@ final class RadioTune {
     }
 
     private RadioTuner.Check tuneNow(long hz, String who) throws Exception {
+        log("tune to " + GatewayList.mhz(hz) + " for " + who);
         writing = true;
         try {
             RadioTuner t = tuner();
@@ -418,8 +467,8 @@ final class RadioTune {
                 if (leftOnNow() == 0) forget();               // it was put back
                 throw e;
             }
-            t.retarget(hz);
             lookOk = false;
+            keyed = false;
             silent = 0;
             moved = false;
             idleSince = 0;
@@ -457,13 +506,43 @@ final class RadioTune {
         }
     }
 
+    /**
+     * A frame just went to the radio. It can take a frame and not send it, so (when it can be asked during a session)
+     * see that it really keys up. Once is enough after each tuning.
+     */
+    void sent() {
+        if (tunedHz == 0 || keyed || watchingTx || inTurn || takesTurns()) return;
+        watchingTx = true;
+        worker.execute(() -> {
+            try {
+                RadioControl c = ctl;
+                if (c == null || !c.up()) return;
+                RadioTuner t = new RadioTuner(c, journal(addr), RadioTune::log);
+                long end = SystemClock.elapsedRealtime() + 6000;
+                while (SystemClock.elapsedRealtime() < end && c.up() && !keyed) {
+                    if (t.transmitting()) keyed = true;
+                    else Thread.sleep(80);
+                }
+                if (keyed) log("the radio keyed up");
+                else if (c.up()) {
+                    keyed = true;                      // said once, not for every packet
+                    tell("The radio took the packet but didn't transmit. Is the channel busy, or its squelch open?", true);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                watchingTx = false;
+            }
+        });
+    }
+
     /** Lets the last packets leave the radio before its frequency changes. */
     private void waitQuiet() throws InterruptedException {
         long end = SystemClock.elapsedRealtime() + 3000;
         while (SystemClock.elapsedRealtime() < end && PacketMonitor.get().sinceSent() < QUIET) Thread.sleep(100);
         RadioControl c = ctl;
         if (c == null) return;
-        RadioTuner t = new RadioTuner(c, journal(addr));
+        RadioTuner t = new RadioTuner(c, journal(addr), RadioTune::log);
         for (int i = 0; i < 10 && c.up() && t.transmitting(); i++) Thread.sleep(200);
     }
 

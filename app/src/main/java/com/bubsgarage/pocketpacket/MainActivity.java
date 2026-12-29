@@ -3132,7 +3132,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 b.add(new TermView.Row().add(spaces(9) + "► ", HOT).add(fit(c[2], COLS - 15), HOT));
             }
             b.add(new TermView.Row());
-            boxText(b, "None of your saved channels are changed. The radio goes back how it was "
+            boolean adds = !plan.changes.isEmpty() && plan.changes.get(0)[0].equals("NEW");
+            boxText(b, (adds ? "One new channel is saved in an empty spot and stays there. The ones you have aren't touched. "
+                    : "None of your saved channels are changed. ") + "The radio goes back how it was "
                     + (aprs ? "when you leave APRS mode or stop the monitor." : "a minute after you're done."), SEC0);
             if (t.takesTurns()) boxText(b, "Don't change its channel until then: PocketPacket can't see that while it's on packet.", SUB);
             hrlDialog("TUNE THE UV-PRO TO " + GatewayList.mhz(hz) + "?", b, () -> cancelTune(t),
@@ -3410,13 +3412,36 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         b.add(boxCenter("To call " + who + ", tune to", SUB, false, inner));
         b.add(boxCenter(" " + freq + " ", HOT, true, inner));
         b.add(new TermView.Row());
-        boxText(b, "FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to.", SEC0);
-        hrlDialog("SET THE RADIO FREQUENCY", b, release,
-                new Btn("RADIO IS SET: CONNECT", HOT, () -> {
-                    if (t == null) ready.run();
-                    else t.letGo(ready);
-                }),
-                new Btn("CANCEL", DIM, release));
+        boxText(b, "FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to."
+                + (t != null ? " Use a saved channel: the UV-Pro doesn't send packets on a typed-in frequency." : ""), SEC0);
+        Btn go = new Btn("RADIO IS SET: CONNECT", HOT, () -> {
+            if (t == null) ready.run();
+            else t.letGo(ready);
+        });
+        Btn no = new Btn("CANCEL", DIM, release);
+        if (why == null) hrlDialog("SET THE RADIO FREQUENCY", b, release, go, no);
+        else hrlDialog("SET THE RADIO FREQUENCY", b, release, go, new Btn("SHARE THE TUNING LOG", SEC0, () -> {
+            shareTuneLog();
+            tuneDialog(freq, who, why, ready);          // still here when they come back
+        }), no);
+    }
+
+    private void shareTuneLog() {
+        String log = RadioTune.logText();
+        if (log.isEmpty()) {
+            showMessage("Nothing in the tuning log yet", DIM);
+            return;
+        }
+        String head = "PocketPacket " + versionName() + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android "
+                + Build.VERSION.RELEASE + "\nRadio: " + prefs.getString(KEY_BTNAME, "") + ", picked as "
+                + (prefs.getBoolean(KEY_BTLE, false) ? "BLE" : "paired") + "\nLink: " + PacketMonitor.get().input() + "\n\n";
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "PocketPacket tuning log")
+                .putExtra(Intent.EXTRA_TEXT, head + log);
+        try {
+            startActivity(Intent.createChooser(i, "Share the tuning log"));
+        } catch (Exception e) {
+            showMessage("No app to share with", ALERT);
+        }
     }
 
     private void editWinlinkAccount() {
@@ -5327,6 +5352,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "loc": requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC); break;
             case "aprsfreq": go("aprsfreq"); break;
+            case "tunelog": shareTuneLog(); break;
             case "aprsmode": if (!aprsMode()) toggleMode(); break;
             case "term": go("term"); break;
             case "github": openUrl(GITHUB); break;

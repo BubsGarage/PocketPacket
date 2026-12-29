@@ -6,24 +6,27 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Puts a BTECH UV-Pro on a frequency, checks that it's really there, and puts it back the way it was.
- * Plain Java (no Android): the Bluetooth link is behind Port, so it's tested against a pretend radio in
- * tools/TunerTest.java.
+ * Puts a BTECH UV-Pro on a frequency by switching it to a saved channel, checks that it's really there, and
+ * switches it back afterwards. Plain Java (no Android): the Bluetooth link is behind Port, so it's tested against
+ * a pretend radio in tools/TunerTest.java.
  *
- * It uses the radio's own "any frequency" memory (the one you get by holding *), which is a hidden slot past the
- * numbered channels. No saved channel is ever written. What was there before is handed to Journal before the
- * first write, so it can be put back even after the connection drops or the app is closed.
+ * It looks for a channel that's already on the frequency: in the radio's current group, then in the groups it has
+ * read before. If there's none, it saves one in an empty spot, and that one stays. A channel that has something in
+ * it is never written. (2.0 used the radio's typed-frequency mode, but the radio doesn't transmit packets there.)
+ * How the radio was is handed to Journal before the first change, so it can be switched back even after the
+ * connection drops or the app is closed.
  *
- * Adapted from PocketRepeater (Bub's Garage, MIT): the message and channel layouts. Written from what these
- * projects document, with none of their code: benlink by Kyle Husmann (Apache-2.0) for the protocol and the
- * settings layout, and HTCommander by Ylian Saint-Hilaire (Apache-2.0) for the hidden slot and the band list.
+ * Adapted from PocketRepeater (Bub's Garage, MIT): the message and channel layouts, switching groups, and filling
+ * an empty channel. Written from what these projects document, with none of their code: benlink by Kyle Husmann
+ * (Apache-2.0) for the protocol and the settings layout, and HTCommander by Ylian Saint-Hilaire (Apache-2.0) for
+ * holding the radio on one channel during a session (dual watch and scan off, then all of it restored).
  */
 public final class RadioTuner {
-    /** The hidden slot behind the radio's "any frequency" mode. */
+    /** The hidden slot behind the radio's "any frequency" mode. Only used to undo what 2.0 did. */
     static final int SLOT = 252;
 
     static final int GET_DEV_INFO = 4, READ_SETTINGS = 10, WRITE_SETTINGS = 11, READ_RF_CH = 13, WRITE_RF_CH = 14,
-            GET_HT_STATUS = 20, READ_FREQ_RANGE = 39;
+            GET_HT_STATUS = 20, READ_FREQ_RANGE = 39, SET_REGION = 60;
 
     /** The radio's command link. */
     public interface Port {
@@ -43,6 +46,16 @@ public final class RadioTuner {
         void save(String s);
 
         void clear();
+
+        /** The packet channels seen in each group, from earlier reads: "GROUP:CH=HZ,CH=HZ;GROUP:..." */
+        String loadSeen();
+
+        void saveSeen(String s);
+    }
+
+    /** What happened, step by step, for when something doesn't work. */
+    public interface Log {
+        void line(String s);
     }
 
     public static final class TuneException extends Exception {
@@ -77,10 +90,12 @@ public final class RadioTuner {
 
     private final Port port;
     private final Journal journal;
+    private final Log log;
 
-    public RadioTuner(Port p, Journal j) {
+    public RadioTuner(Port p, Journal j, Log l) {
         port = p;
         journal = j;
+        log = l;
     }
 
     // ================================================================ the radio's records
@@ -179,20 +194,32 @@ public final class RadioTuner {
             return rxHz() == hz && txHz() == hz && fm() && !tones() && wide() && !txOff();
         }
 
-        Chan tunedTo(long hz, int power) {
-            Chan c = new Chan(b);
-            c.b[0] = (byte) SLOT;
+        /** Nothing saved here, and the radio lets us use it. */
+        boolean empty() {
+            return rxHz() == 0 && txHz() == 0 && (b[14] & 0x80) == 0;
+        }
+
+        /** A new plain FM channel for this empty spot. Not in the scan list, so scanning stays as the user set it up. */
+        Chan filled(long hz, int power) {
+            Chan c = new Chan(new byte[b.length]);
+            c.b[0] = b[0];
             for (int at = 1; at <= 5; at += 4) {                  // transmit, then receive; FM is 0 in the top 2 bits
                 c.b[at] = (byte) (hz >> 24);
                 c.b[at + 1] = (byte) (hz >> 16);
                 c.b[at + 2] = (byte) (hz >> 8);
                 c.b[at + 3] = (byte) hz;
             }
-            for (int i = 9; i <= 12; i++) c.b[i] = 0;             // no tones
-            c.b[13] = (byte) ((b[13] & 0x8C) | 0x10 | power);     // wide, this power, transmit on, no talkaround
-            c.b[14] = (byte) (b[14] & 0x0F);                      // nothing locked, not muted
+            c.b[13] = (byte) (0x10 | 0x04 | power);               // wide, "sign" (the UV-Pro sets it on every channel), power
+            byte[] n = channelName(hz).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            System.arraycopy(n, 0, c.b, 15, Math.min(10, n.length));
             return c;
         }
+    }
+
+    /** "PKT145.050", ten characters at most. */
+    static String channelName(long hz) {
+        String m = GatewayList.mhz(hz);
+        return m.length() <= 7 ? "PKT" + m : m.substring(0, Math.min(10, m.length()));
     }
 
     // ================================================================ talking to it
@@ -216,18 +243,30 @@ public final class RadioTuner {
         return new Chan(b);
     }
 
-    /** {channel now in use, transmitting, scanning}, or null if the radio doesn't say. */
-    private int[] status() throws InterruptedException {
+    /** What the radio says it's doing. */
+    private static final class Status {
+        int channel, region = -1;
+        boolean tx, scan;
+    }
+
+    private Status status() throws InterruptedException {
         byte[] r = port.ask(GET_HT_STATUS, new byte[0]);
-        if (r == null || r.length < 5 || r[0] != 0) return null;
-        int ch = ((r[2] >> 4) & 0x0F) | ((r[4] & 0x3C) << 2);
-        return new int[]{ch, (r[1] & 0x40) != 0 ? 1 : 0, (r[1] & 0x02) != 0 ? 1 : 0};
+        if (r == null || r.length < 3 || r[0] != 0) return null;
+        Status s = new Status();
+        s.tx = (r[1] & 0x40) != 0;
+        s.scan = (r[1] & 0x02) != 0;
+        s.channel = (r[2] >> 4) & 0x0F;
+        if (r.length >= 5) {
+            s.channel |= (r[4] & 0x3C) << 2;
+            s.region = (r[3] & 0x0F) << 2 | (r[4] & 0xC0) >> 6;
+        }
+        return s;
     }
 
     /** Is it transmitting this moment? No answer counts as no. */
     public boolean transmitting() throws InterruptedException {
-        int[] st = status();
-        return st != null && st[1] == 1;
+        Status st = status();
+        return st != null && st.tx;
     }
 
     /** True if the radio can transmit FM on this frequency, going by the bands it reports. */
@@ -245,88 +284,237 @@ public final class RadioTuner {
         return false;
     }
 
+    // ================================================================ finding the channel
+
+    /** Where the frequency is, or will be: a channel in a group. */
+    private static final class Spot {
+        final int region, ch;
+        final Chan was;              // what's there now; null when it's in a group that isn't showing
+        final boolean fill;          // it's empty and has to be saved first
+
+        Spot(int region, int ch, Chan was, boolean fill) {
+            this.region = region;
+            this.ch = ch;
+            this.was = was;
+            this.fill = fill;
+        }
+    }
+
+    private int channels;            // in each group
+
+    private void readInfo() throws InterruptedException, TuneException {
+        byte[] info = ask(GET_DEV_INFO, new byte[]{3}, "radio info");
+        // vendor 8, product 16, hw 8, fw 16, 6 flags + groups 6, 4 flags, channels 8
+        channels = info.length > 8 ? info[8] & 0xFF : 0;
+        if (channels < 1 || channels > 250) channels = 30;
+        log.line("radio: product " + (info.length > 2 ? (info[1] & 0xFF) << 8 | (info[2] & 0xFF) : 0) + ", firmware "
+                + (info.length > 5 ? (info[4] & 0xFF) + "." + (info[5] & 0xFF) : "?") + ", " + channels + " channels a group");
+    }
+
+    /** group -> channel -> Hz, from earlier reads. */
+    private java.util.TreeMap<Integer, java.util.TreeMap<Integer, Long>> seen() {
+        java.util.TreeMap<Integer, java.util.TreeMap<Integer, Long>> out = new java.util.TreeMap<>();
+        String t = journal.loadSeen();
+        if (t == null) return out;
+        try {
+            for (String g : t.split(";")) {
+                int c = g.indexOf(':');
+                if (c < 0) continue;
+                java.util.TreeMap<Integer, Long> m = new java.util.TreeMap<>();
+                for (String e : g.substring(c + 1).split(",")) {
+                    int q = e.indexOf('=');
+                    if (q > 0) m.put(Integer.parseInt(e.substring(0, q)), Long.parseLong(e.substring(q + 1)));
+                }
+                out.put(Integer.parseInt(g.substring(0, c)), m);
+            }
+        } catch (NumberFormatException e) {
+            out.clear();
+        }
+        return out;
+    }
+
+    private void remember(int region, java.util.TreeMap<Integer, Long> chans) {
+        java.util.TreeMap<Integer, java.util.TreeMap<Integer, Long>> all = seen();
+        all.put(region, chans);
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<Integer, java.util.TreeMap<Integer, Long>> g : all.entrySet()) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(g.getKey()).append(':');
+            boolean first = true;
+            for (java.util.Map.Entry<Integer, Long> e : g.getValue().entrySet()) {
+                sb.append(first ? "" : ",").append(e.getKey()).append('=').append(e.getValue());
+                first = false;
+            }
+        }
+        journal.saveSeen(sb.toString());
+    }
+
+    /** Reads the showing group and picks the channel to use. Changes nothing. */
+    private Spot locate(long hz, int region) throws InterruptedException, TuneException {
+        java.util.TreeMap<Integer, Long> known = seen().get(region);
+        if (known != null) {                                     // it was here last time: one read instead of thirty
+            for (java.util.Map.Entry<Integer, Long> e : known.entrySet()) {
+                if (e.getValue() != hz || e.getKey() >= channels) continue;
+                Chan c = channel(e.getKey());
+                if (c.isPacketOn(hz)) return new Spot(region, e.getKey(), c, false);
+            }
+        }
+        java.util.TreeMap<Integer, Long> found = new java.util.TreeMap<>();
+        Spot hit = null, empty = null;
+        for (int i = 0; i < channels; i++) {
+            Chan c;
+            try {
+                c = channel(i);
+            } catch (TuneException e) {
+                if (!port.up()) throw e;
+                continue;                                        // one channel it won't show doesn't stop the rest
+            }
+            if (c.rxHz() > 0 && c.isPacketOn(c.rxHz())) found.put(i, c.rxHz());
+            if (hit == null && c.isPacketOn(hz)) hit = new Spot(region, i, c, false);
+            if (c.empty()) empty = new Spot(region, i, c, true); // the last one: out of the way
+        }
+        remember(region, found);
+        if (hit != null) return hit;
+        for (java.util.Map.Entry<Integer, java.util.TreeMap<Integer, Long>> g : seen().entrySet()) {
+            if (g.getKey() == region || region < 0) continue;
+            for (java.util.Map.Entry<Integer, Long> e : g.getValue().entrySet()) {
+                if (e.getValue() == hz) return new Spot(g.getKey(), e.getKey(), null, false);
+            }
+        }
+        if (empty != null) return empty;
+        throw new TuneException("no channel is on " + GatewayList.mhz(hz) + " and this group has no empty one. "
+                + "Clear a channel, or switch the radio to another group");
+    }
+
     // ================================================================ planning
 
     /** Reads the radio and says what would change. Changes nothing. */
     public Plan plan(long hz) throws InterruptedException, TuneException {
-        byte[] info = ask(GET_DEV_INFO, new byte[]{3}, "radio info");
-        // vendor 8, product 16, hw 8, fw 16, 6 flags + groups 6, 4 flags, channels 8
-        if (info.length >= 9 && (info[8] & 0xFF) > SLOT) throw new TuneException("this radio has no free-frequency slot");
+        readInfo();
         if (!canTransmit(hz)) throw new TuneException("this radio can't transmit on " + GatewayList.mhz(hz) + " MHz");
         Settings s = settings();
+        Status st = status();
+        int region = st == null ? -1 : st.region;
         Chan now = channel(s.selected());
+        log.line("now: group " + (region + 1) + ", " + describe(s.selected(), now) + ", A " + (s.channelA() + 1) + ", B "
+                + (s.channelB() + 1) + ", dual " + s.dual() + ", scan " + s.scan());
         List<String[]> ch = new ArrayList<>();
-        boolean already = now.isPacketOn(hz) && s.dual() == 0 && !s.scan();
-        if (!now.isPacketOn(hz)) {
-            ch.add(new String[]{"FREQUENCY", describe(s.selected(), now), GatewayList.mhz(hz)});
-            ch.add(new String[]{"MODE", (now.fm() ? "FM" : "not FM") + (now.wide() ? " wide" : " narrow") + (now.tones() ? ", tone" : "")
-                    + (now.rxHz() != now.txHz() ? ", offset" : ""), "FM wide, simplex, no tone"});
+        if (s.selected() < channels && now.isPacketOn(hz) && s.dual() == 0 && !s.scan()) {
+            log.line("already on it");
+            return new Plan(hz, true, ch);
+        }
+        Spot to = locate(hz, region);
+        log.line("use: group " + (to.region + 1) + ", CH " + (to.ch + 1) + (to.fill ? " (empty, will be saved)" : ""));
+        if (to.fill) ch.add(new String[]{"NEW", "CH " + (to.ch + 1) + " is empty", channelName(hz) + ", and it stays"});
+        if (to.region != region) ch.add(new String[]{"GROUP", String.valueOf(region + 1), String.valueOf(to.region + 1)});
+        if (to.region != region || to.ch != s.selected()) {
+            ch.add(new String[]{"CHANNEL", describe(s.selected(), now),
+                    to.was == null || to.fill ? "CH " + (to.ch + 1) + " " + GatewayList.mhz(hz) : describe(to.ch, to.was)});
         }
         if (s.dual() != 0) ch.add(new String[]{"DUAL WATCH", "on", "off"});
         if (s.scan()) ch.add(new String[]{"SCAN", "on", "off"});
-        if (!already) ch.add(new String[]{"POWER", now.powerName(), "same"});
-        return new Plan(hz, already, ch);
+        return new Plan(hz, false, ch);
     }
 
     private static String describe(int id, Chan c) {
         if (id == SLOT) return GatewayList.mhz(c.rxHz()) + " (typed in)";
         String n = c.name();
-        return GatewayList.mhz(c.rxHz()) + " (CH " + (id + 1) + (n.isEmpty() ? "" : " " + n) + ")";
+        return "CH " + (id + 1) + " " + GatewayList.mhz(c.rxHz()) + (n.isEmpty() ? "" : " " + n);
     }
 
     // ================================================================ tuning
 
     /**
-     * Tunes, then checks. If it can't be made sure, puts the radio back and says why. The "before" is saved first,
-     * and an earlier one that hasn't been put back yet is kept: that's what the user's radio really looked like.
+     * Switches, then checks. If it can't be made sure, switches the radio back and says why. How it was is saved
+     * first, and an earlier note that hasn't been used yet is kept: that's what the user's radio really looked like.
      */
     public Check tune(long hz) throws InterruptedException, TuneException {
+        readInfo();
         if (!canTransmit(hz)) throw new TuneException("this radio can't transmit on " + GatewayList.mhz(hz) + " MHz");
         Settings s = settings();
-        Chan now = channel(s.selected());
-        Chan slot;
+        Status st = status();
+        int region = st == null ? -1 : st.region;
+        Spot to = locate(hz, region);
+        Entry e = Entry.parse(journal.load());
+        if (e != null && e.slot != null) throw new TuneException("the radio has to be put back first");       // left by 2.0
+        e = e == null ? new Entry(hz, s.b, region, to.region, to.ch, true) : new Entry(hz, e.settings, e.region, to.region, to.ch, true);
+        journal.save(e.toString());
         try {
-            slot = channel(SLOT);
-        } catch (TuneException e) {
-            if (!port.up()) throw e;
-            slot = null;                                           // never used: some radios have nothing to show
-        }
-        if (Entry.parse(journal.load()) == null) {
-            journal.save(new Entry(hz, s.b, slot == null ? new byte[0] : slot.b).toString());
-        }
-        try {
-            Chan want = (slot != null ? slot : new Chan(new byte[now.b.length])).tunedTo(hz, now.power());
-            ask(WRITE_RF_CH, want.b, "setting the frequency");
-            if (!waitSlot(hz)) throw new TuneException("the radio didn't take the frequency");
+            if (to.fill) fill(to, hz);
+            if (to.region != region) {
+                toRegion(to.region);
+                if (!channel(to.ch).isPacketOn(hz)) {
+                    java.util.TreeMap<Integer, Long> m = seen().get(to.region);
+                    if (m != null) m.remove(to.ch);
+                    remember(to.region, m == null ? new java.util.TreeMap<>() : m);
+                    throw new TuneException("CH " + (to.ch + 1) + " in group " + (to.region + 1) + " isn't on "
+                            + GatewayList.mhz(hz) + " any more. Try again");
+                }
+            }
+            s = settings();
             // dual watch off is best (it can't wander to the other channel). If the radio won't have that, A selected.
-            if (!select(s.with(SLOT, 0, false)) && !(s.dual() != 0 && select(s.with(SLOT, 1, false)))) {
-                throw new TuneException("the radio didn't switch to the frequency");
+            if (!select(s.with(to.ch, 0, false)) && !(s.dual() != 0 && select(s.with(to.ch, 1, false)))) {
+                throw new TuneException("the radio didn't switch to CH " + (to.ch + 1));
             }
             Check c = Check.SILENT;
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 10; i++) {
                 c = check(hz);
-                if (c == Check.RIGHT) return c;
+                if (c == Check.RIGHT) break;
                 port.sleep(250);
             }
-            if (c == Check.LOOK) return c;
+            log.line("check: " + c);
+            if (c == Check.RIGHT || c == Check.LOOK) {
+                journal.save(new Entry(hz, e.settings, e.region, to.region, to.ch, false).toString());
+                return c;
+            }
             throw new TuneException("the radio isn't on " + GatewayList.mhz(hz) + " MHz");
-        } catch (TuneException e) {
+        } catch (TuneException x) {
+            log.line("failed: " + x.getMessage());
             if (!port.up()) throw new TuneException("the Bluetooth connection dropped. Reconnect and PocketPacket puts the radio back");
             try {
                 putBack();
             } catch (TuneException e2) {
-                throw new TuneException(e.getMessage() + ", and it couldn't be put back yet: " + e2.getMessage());
+                throw new TuneException(x.getMessage() + ", and it couldn't be put back yet: " + e2.getMessage());
             }
-            throw new TuneException(e.getMessage() + ". It's back how it was");
+            throw new TuneException(x.getMessage() + ". It's back how it was");
         }
     }
 
-    private boolean waitSlot(long hz) throws InterruptedException, TuneException {
-        for (int i = 0; i < 5; i++) {
-            if (channel(SLOT).isPacketOn(hz)) return true;
+    /** Saves the frequency in an empty channel, after looking once more that it really is empty. */
+    private void fill(Spot to, long hz) throws InterruptedException, TuneException {
+        Chan c = channel(to.ch);
+        if (c.isPacketOn(hz)) return;
+        if (!c.empty()) throw new TuneException("CH " + (to.ch + 1) + " isn't empty any more");
+        Chan sel = channel(settings().selected());
+        ask(WRITE_RF_CH, c.filled(hz, sel.power()).b, "saving the channel");
+        for (int i = 0; i < 6; i++) {
+            if (channel(to.ch).isPacketOn(hz)) {
+                log.line("saved CH " + (to.ch + 1));
+                java.util.TreeMap<Integer, Long> m = seen().get(to.region);
+                if (m == null) m = new java.util.TreeMap<>();
+                m.put(to.ch, hz);
+                remember(to.region, m);
+                return;
+            }
             port.sleep(200);
         }
-        return false;
+        throw new TuneException("the radio didn't save the new channel");
+    }
+
+    /** Switches channel group. The radio doesn't answer that, so its status is asked until it says so. */
+    private void toRegion(int g) throws InterruptedException, TuneException {
+        port.ask(SET_REGION, new byte[]{(byte) g});
+        for (int i = 0; i < 20; i++) {
+            Status st = status();
+            if (st != null && st.region == g) {
+                log.line("group " + (g + 1));
+                port.sleep(300);
+                return;
+            }
+            if (!port.up()) break;
+            port.sleep(300);
+        }
+        throw new TuneException(port.up() ? "the radio didn't switch to group " + (g + 1) : "the Bluetooth connection dropped");
     }
 
     /** Writes the settings and waits until they read back. Some firmware doesn't answer the write itself. */
@@ -341,16 +529,17 @@ public final class RadioTuner {
         return false;
     }
 
-    /** Is the radio on this frequency right now? */
+    /** Is the radio on this frequency right now, on the channel we put it on? */
     public Check check(long hz) throws InterruptedException {
         try {
+            Entry e = Entry.parse(journal.load());
             Settings s = settings();
-            if (s.selected() != SLOT || s.scan() || !channel(SLOT).isPacketOn(hz)) return Check.WRONG;
-            int[] st = status();
+            if (s.scan() || e != null && s.selected() != e.toCh || !channel(s.selected()).isPacketOn(hz)) return Check.WRONG;
+            Status st = status();
             if (st == null) return Check.LOOK;
-            if (st[2] == 1) return Check.WRONG;
-            return st[0] == SLOT ? Check.RIGHT : Check.LOOK;
-        } catch (TuneException e) {
+            if (st.scan || e != null && st.region != e.toRegion) return Check.WRONG;
+            return st.channel == s.selected() ? Check.RIGHT : Check.LOOK;
+        } catch (TuneException x) {
             return Check.SILENT;
         }
     }
@@ -363,66 +552,82 @@ public final class RadioTuner {
         return e == null ? 0 : e.hz;
     }
 
-    /** Remembers the newest frequency for messages; the "before" stays what it was. */
-    public void retarget(long hz) {
-        Entry e = Entry.parse(journal.load());
-        if (e != null) journal.save(new Entry(hz, e.settings, e.slot).toString());
-    }
-
     /**
-     * Puts the radio back. Safe to run again after a drop at any point. If the user has moved the radio to another
-     * channel by hand since, that choice is left alone and only the hidden slot is put back.
+     * Switches the radio back. Safe to run again after a drop at any point. If the user has changed the channel or
+     * group by hand since it was tuned, the radio is left alone.
      */
     public void putBack() throws InterruptedException, TuneException {
         Entry e = Entry.parse(journal.load());
         if (e == null) return;
+        if (e.slot != null) {
+            putBackOld(e);
+            return;
+        }
         Settings was = new Settings(e.settings), now = settings();
-        if (now.selected() == SLOT || now.channelA() == SLOT) {
-            Settings want = now.with(was.channelA(), was.dual(), was.scan());
-            if (!Arrays.equals(want.b, now.b) && !select(want)) throw new TuneException("the radio didn't switch back");
-        } else if (was.dual() != 0 && now.dual() == 0) {
-            // their channel stays, only dual watch comes back
-            if (!select(now.with(now.channelA(), 1, now.scan()))) throw new TuneException("dual watch didn't come back on");
-        }
-        if (e.slot.length >= 25) {
-            Chan old = new Chan(e.slot);
-            if (old.rxHz() > 0 && !same(channel(SLOT), old)) {
-                ask(WRITE_RF_CH, old.b, "putting the frequency back");
-                boolean ok = false;
-                for (int i = 0; i < 5 && !ok; i++) {
-                    ok = same(channel(SLOT), old);
-                    if (!ok) port.sleep(200);
-                }
-                if (!ok) throw new TuneException("the radio didn't take its old frequency back");
+        Status st = status();
+        if (st == null) throw new TuneException("the radio didn't answer (status)");
+        if (!e.moving) {
+            if (st.region != e.toRegion || now.selected() != e.toCh) {
+                log.line("the user moved it: left alone");
+                journal.clear();
+                return;
             }
+            // from here on the radio is halfway, and that's our doing: a second run mustn't take it for the user's
+            journal.save(new Entry(e.hz, e.settings, e.region, e.toRegion, e.toCh, true).toString());
         }
+        if (st.region != e.region && e.region >= 0) {
+            toRegion(e.region);
+            now = settings();
+        }
+        Settings want = now.with(was.channelA(), was.dual(), was.scan());
+        if (!Arrays.equals(want.b, now.b) && !select(want)) throw new TuneException("the radio didn't switch back");
+        log.line("put back: group " + (e.region + 1) + ", A " + (was.channelA() + 1) + ", dual " + was.dual());
         journal.clear();
     }
 
-    /** The parts a person would notice; the radio may fill in spare bits itself. */
-    private static boolean same(Chan a, Chan b) {
-        for (int i = 1; i < 13; i++) if (a.b[i] != b.b[i]) return false;
-        return (a.b[13] & 0x73) == (b.b[13] & 0x73) && ((a.b[14] ^ b.b[14]) & 0x10) == 0;
+    /** Undoes what version 2.0 did: its typed-frequency slot, and the channel that was selected. */
+    private void putBackOld(Entry e) throws InterruptedException, TuneException {
+        Settings was = new Settings(e.settings), now = settings();
+        if (now.channelA() == SLOT) {
+            Settings want = now.with(was.channelA(), was.dual(), was.scan());
+            if (!Arrays.equals(want.b, now.b) && !select(want)) throw new TuneException("the radio didn't switch back");
+        }
+        if (e.slot.length >= 25 && new Chan(e.slot).rxHz() > 0) ask(WRITE_RF_CH, e.slot, "putting the typed frequency back");
+        journal.clear();
     }
 
-    /** "1;HZ;SETTINGS;SLOT", the last two in hex. */
+    /** "2;HZ;SETTINGS;GROUP;TO GROUP;TO CHANNEL;1 while moving", or 2.0's "1;HZ;SETTINGS;SLOT". Bytes in hex. */
     private static final class Entry {
         final long hz;
         final byte[] settings, slot;
+        final int region, toRegion, toCh;
+        final boolean moving;
 
-        Entry(long hz, byte[] settings, byte[] slot) {
+        Entry(long hz, byte[] settings, int region, int toRegion, int toCh, boolean moving) {
+            this(hz, settings, null, region, toRegion, toCh, moving);
+        }
+
+        private Entry(long hz, byte[] settings, byte[] slot, int region, int toRegion, int toCh, boolean moving) {
             this.hz = hz;
             this.settings = settings;
             this.slot = slot;
+            this.region = region;
+            this.toRegion = toRegion;
+            this.toCh = toCh;
+            this.moving = moving;
         }
 
         static Entry parse(String s) {
             if (s == null) return null;
             String[] p = s.split(";", -1);
             try {
-                if (p.length != 4 || !p[0].equals("1")) return null;
+                if (p.length < 4) return null;
                 byte[] st = unhex(p[2]);
-                return st.length < 10 ? null : new Entry(Long.parseLong(p[1]), st, unhex(p[3]));
+                if (st.length < 10) return null;
+                if (p[0].equals("1") && p.length == 4) return new Entry(Long.parseLong(p[1]), st, unhex(p[3]), 0, 0, SLOT, true);
+                if (!p[0].equals("2") || p.length != 7) return null;
+                return new Entry(Long.parseLong(p[1]), st, Integer.parseInt(p[3]), Integer.parseInt(p[4]),
+                        Integer.parseInt(p[5]), p[6].equals("1"));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -430,7 +635,7 @@ public final class RadioTuner {
 
         @Override
         public String toString() {
-            return "1;" + hz + ";" + hex(settings) + ";" + hex(slot);
+            return "2;" + hz + ";" + hex(settings) + ";" + region + ";" + toRegion + ";" + toCh + ";" + (moving ? 1 : 0);
         }
     }
 

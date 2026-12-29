@@ -37,7 +37,7 @@ final class RadioControl implements RadioTuner.Port {
     private static final UUID SERVICE = UUID.fromString("00001100-d102-11e1-9b23-00025b00a5a5");
     private static final UUID WRITE = UUID.fromString("00001101-d102-11e1-9b23-00025b00a5a5");
     private static final UUID INDICATE = UUID.fromString("00001102-d102-11e1-9b23-00025b00a5a5");
-    private static final int WRITE_SETTINGS = 11;
+    private static final int WRITE_SETTINGS = 11, SET_REGION = 60;
 
     private final LinkedBlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>();
     private final CountDownLatch opened = new CountDownLatch(1);
@@ -75,6 +75,7 @@ final class RadioControl implements RadioTuner.Port {
         try {
             sc.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb);
         } catch (SecurityException | IllegalStateException e) {
+            RadioTune.log("scan: " + e.getMessage());
             return null;                                       // not allowed to scan: the caller tries the address as it is
         }
         try {
@@ -89,6 +90,7 @@ final class RadioControl implements RadioTuner.Port {
             } catch (Exception ignored) {
             }
         }
+        RadioTune.log("scan: not at its address; " + named.size() + " UV-Pro by name");
         return named.size() == 1 ? named.values().iterator().next() : null;
     }
 
@@ -108,7 +110,7 @@ final class RadioControl implements RadioTuner.Port {
         }
         if (!ready) {
             String why = failure != null ? failure : "the radio didn't answer in time (" + stage + ")";
-            Log.w(TAG, "radio control: " + why);
+            RadioTune.log("tuning link: " + why);
             close();
             return why;
         }
@@ -154,6 +156,11 @@ final class RadioControl implements RadioTuner.Port {
     @Override
     public byte[] ask(int command, byte[] body) throws InterruptedException {
         byte[] msg = RadioTuner.message(command, body);
+        if (command == SET_REGION) {                  // never answered: RadioTuner watches the status instead
+            RadioTune.log("> group " + body[0]);
+            if (ready) send(msg);
+            return null;
+        }
         // some firmware never answers a settings write, and RadioTuner reads it back anyway
         int tries = command == WRITE_SETTINGS ? 1 : 2;
         for (int t = 0; t < tries && ready; t++) {
@@ -166,6 +173,7 @@ final class RadioControl implements RadioTuner.Port {
                 if (m == null) break;
                 if (RadioTuner.replyTo(m) == command) return java.util.Arrays.copyOfRange(m, 4, m.length);
             }
+            RadioTune.log("no answer to command " + command + (t + 1 < tries ? ", asking again" : ""));
         }
         return null;
     }
@@ -203,6 +211,7 @@ final class RadioControl implements RadioTuner.Port {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
             if (state == BluetoothProfile.STATE_CONNECTED) {
+                RadioTune.log("tuning link: connected");
                 stage = "agreeing on packet size";
                 if (!g.requestMtu(247)) services(g);
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {

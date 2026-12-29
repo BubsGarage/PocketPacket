@@ -21,8 +21,8 @@ PocketPacket includes work from these projects. Their licenses are kept in `docs
   written from what these projects document. No code from either is included.
 - benlink by Kyle Husmann (https://github.com/khusmann/benlink), Apache-2.0: the radio's Bluetooth
   protocol and settings layout.
-- HTCommander by Ylian Saint-Hilaire (https://github.com/Ylianst/HTCommander), Apache-2.0: the radio's
-  free-frequency slot and its band list.
+- HTCommander by Ylian Saint-Hilaire (https://github.com/Ylianst/HTCommander), Apache-2.0: holding the
+  radio on one channel for a session and restoring it afterwards, and the radio's band list.
 
 ## PocketRepeater
 - `core/RadioTuner.java` and `RadioControl.java` are adapted from PocketRepeater, also by Bub's Garage (MIT).

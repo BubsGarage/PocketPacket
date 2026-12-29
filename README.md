@@ -31,7 +31,7 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   including the BTECH UV-PRO.
 - **Automatic tuning (BTECH UV-PRO)**: pick a gateway or saved station, or switch to APRS, and PocketPacket
   offers to put the radio on the right frequency over Bluetooth. It asks first, checks before anything is
-  transmitted, never changes a saved channel, and puts the radio back when you're done.
+  transmitted, uses a saved channel (or adds one in an empty spot, never over one you have), and puts the radio back when you're done.
 - Runs in the background with the screen off. 14 colour themes, built-in help and a system check.
 
 ## What you need

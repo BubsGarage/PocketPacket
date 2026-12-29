@@ -200,14 +200,20 @@ final class HelpText {
             "- Nothing is transmitted until the radio reads back the right frequency.",
             "- The radio takes one Bluetooth link at a time, so packet stops for a few seconds while the frequency is "
                     + "set. Don't change the radio's channel during a session: PocketPacket can't see that.",
-            "- Your saved channels are never changed. It uses the radio's own any-frequency mode (what holding * "
-                    + "on the radio does), and turns dual watch and scan off while it's in use.",
+            "- It switches the radio to a saved channel on that frequency (FM, simplex, no tone), in this group or "
+                    + "another one it has seen. If there isn't one, it saves one in an empty spot, named like PKT145.050, "
+                    + "and that one stays. Channels you have are never changed.",
+            "- The radio doesn't send packets on a typed-in frequency (holding *). Use a saved channel by hand too.",
+            "- Dual watch and scan are off while it's in use.",
             "- The radio goes back how it was a minute after you're done, or when the monitor stops. A line on the "
                     + "main screen shows it. Tap that line to put it back right away.",
             "- If the connection drops, the radio stays where it is until you connect again. PocketPacket then puts "
                     + "it back before anything else.",
             "- The frequency comes from the station's note, like # 145.050. If there isn't one, you're asked once.",
+            "- If you change the channel yourself, PocketPacket leaves the radio alone afterwards.",
             "- A connect typed in the terminal and saved routes don't tune the radio.",
+            "- Not working? Try it, then share the tuning log: it shows every step and what the radio said.",
+            "@tunelog|Share the tuning log",
             "",
             "> Got it working with your radio? Tell us which one at github.com/BubsGarage, so it can go on the list.",
     };

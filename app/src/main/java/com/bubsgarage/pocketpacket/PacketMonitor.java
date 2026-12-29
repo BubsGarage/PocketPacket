@@ -374,6 +374,8 @@ public final class PacketMonitor {
             if (t == null || !t.isOpen()) return false;
             sentLast = SystemClock.elapsedRealtime();
             t.write(Kiss.encodeData(frame));
+            RadioTune rt = RadioTune.ifUsed();
+            if (rt != null) rt.sent();
         } else {
             Transmitter t = tx;
             if (t != null) t.send(frame);

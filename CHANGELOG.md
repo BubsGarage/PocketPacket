@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.2
+- UV-Pro tuning now switches the radio to a saved channel instead of a typed-in frequency, because the radio
+  doesn't transmit packets on a typed-in one. It looks for a channel on the right frequency (FM, simplex, no
+  tone) in the current group, then in groups it has seen. If there's none, it saves one in an empty spot and
+  that one stays. Channels you have are never changed.
+- Afterwards the group, channel, dual watch and scan go back. If you changed the channel yourself, the radio
+  is left alone. Anything 2.0 left on the radio is undone the next time it connects.
+- The tuning link is tried up to three times, and found the way PocketRepeater does it.
+- Tuning log: every step and what the radio said. Share it from the pop-up when tuning fails, or from Help,
+  Bluetooth TNC radios.
+
 ## 2.0.1
 - UV-Pro tuning: fixes "PocketPacket couldn't tune it: the radio didn't answer in time". The radio doesn't take
   the tuning link while its packet link is open, so PocketPacket now lets go of packet for a few seconds, sets

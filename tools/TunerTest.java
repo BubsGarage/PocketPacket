@@ -13,19 +13,26 @@ public class TunerTest {
     /** Behaves like the radio as benlink and HTCommander document it. Can drop the link at the Nth message. */
     static class Radio implements RadioTuner.Port {
         byte[] settings = new byte[22];
-        final Map<Integer, byte[]> ch = new TreeMap<>();
-        boolean up = true, silentSettings, refuseSlot, ignoreSelect, needsDual, staleStatus, inTx;
+        int region = 0;
+        final Map<Integer, byte[]> ch = new TreeMap<>();      // group * 1000 + channel; 252 is in every group
+        boolean up = true, silentSettings, refuseWrite, ignoreSelect, ignoreRegion, needsDual, staleStatus, inTx;
         int dropAt = -1, asked, writes;
         final Set<Integer> written = new TreeSet<>();
 
         Radio() {
             for (int i = 0; i < settings.length; i++) settings[i] = (byte) (0x5A + 7 * i);   // junk that must survive
+            for (int g = 0; g < 6; g++) for (int i = 0; i < 30; i++) put(g, i, 0, 0, 0, 0, "");
             set(4, 6, 1, false);
-            put(4, 146_730_000L, 146_130_000L, 10720, 0x54, "PALOMAR");
-            put(6, 144_390_000L, 144_390_000L, 0, 0x54, "APRS");
-            put(7, 145_050_000L, 145_050_000L, 0, 0x14, "PACKET");
-            put(252, 446_000_000L, 446_000_000L, 0, 0x10, "");
+            put(0, 4, 146_730_000L, 146_130_000L, 10720, 0x54, "PALOMAR");
+            put(0, 6, 144_390_000L, 144_390_000L, 0, 0x54, "APRS");
+            put(0, 9, 145_050_000L, 145_050_000L, 0, 0x55, "RX ONLY");       // right frequency, but can't transmit
+            put(0, 10, 145_050_000L, 145_050_000L, 10000, 0x54, "TONE");     // or sends a tone
+            put(0, 29, 446_000_000L, 446_000_000L, 0, 0x54, "LAST");
+            put(1, 3, 145_050_000L, 145_050_000L, 0, 0x14, "NODE");
+            put(0, 252, 446_100_000L, 446_100_000L, 0, 0x10, "");
         }
+
+        int key(int id) { return id >= 252 ? id : region * 1000 + id; }
 
         void set(int a, int b, int dual, boolean scan) {
             settings[0] = (byte) ((a & 15) << 4 | (b & 15));
@@ -38,7 +45,7 @@ public class TunerTest {
         int dual() { return settings[1] >> 4 & 3; }
         int cur() { return dual() == 2 ? b() : a(); }
 
-        void put(int id, long rx, long tx, int tone, int flags, String name) {
+        void put(int g, int id, long rx, long tx, int tone, int flags, String name) {
             byte[] c = new byte[25];
             c[0] = (byte) id;
             for (int i = 0; i < 4; i++) {
@@ -49,19 +56,25 @@ public class TunerTest {
             c[10] = (byte) tone;
             c[13] = (byte) flags;
             System.arraycopy(name.getBytes(), 0, c, 15, name.length());
-            ch.put(id, c);
+            ch.put(id >= 252 ? id : g * 1000 + id, c);
         }
 
-        long rx(int id) {
-            byte[] c = ch.get(id);
+        long rx(int key) {
+            byte[] c = ch.get(key);
             return (c[5] & 0x3FL) << 24 | (c[6] & 0xFF) << 16 | (c[7] & 0xFF) << 8 | (c[8] & 0xFF);
         }
 
+        /** The frequency it's on now. */
+        long on() { return rx(key(cur())); }
+
         String state() {
-            StringBuilder s = new StringBuilder(Arrays.toString(settings));
+            StringBuilder s = new StringBuilder(region + Arrays.toString(settings));
             for (byte[] c : ch.values()) s.append(Arrays.toString(c));
             return s.toString();
         }
+
+        /** Group and settings only: what goes back when a channel was added. */
+        String where() { return region + Arrays.toString(settings); }
 
         static byte[] reply(byte[] b) {
             byte[] r = new byte[b.length + 1];
@@ -85,6 +98,9 @@ public class TunerTest {
             switch (cmd) {
                 case 4: return new byte[]{0, 1, 1, 4, 1, 9, 6, 0x30, 0x62, 30, 0x40};
                 case 39: return new byte[]{0, 0x40, 0x6C, 0x40, (byte) 0x88, (byte) 0x80, (byte) 0x88, 0, (byte) 0xAE, (byte) 0x81, (byte) 0x90, 2, 8, 0, 0, 0, 0};
+                case 60:
+                    if (!ignoreRegion) region = body[0];
+                    return null;                       // the radio never answers this one
                 case 10: return reply(settings);
                 case 11:
                     if (!ignoreSelect && !(needsDual && ((body[1] >> 4) & 3) == 0 && dual() != 0)) {
@@ -93,18 +109,18 @@ public class TunerTest {
                     }
                     return silentSettings ? null : new byte[]{0};
                 case 13:
-                    byte[] c = ch.get(body[0] & 0xFF);
+                    byte[] c = ch.get(key(body[0] & 0xFF));
                     return c == null ? new byte[]{5} : reply(c);
                 case 14:
-                    if (refuseSlot) return new byte[]{5};
-                    ch.put(body[0] & 0xFF, body.clone());
-                    written.add(body[0] & 0xFF);
+                    if (refuseWrite) return new byte[]{5};
+                    written.add(key(body[0] & 0xFF));
+                    ch.put(key(body[0] & 0xFF), body.clone());
                     writes++;
                     return new byte[]{0, body[0]};
                 case 20:
                     int n = staleStatus ? 4 : cur();
                     return new byte[]{0, (byte) (0x80 | (inTx ? 0x40 : 0) | dual() << 2 | ((settings[1] & 0x80) != 0 ? 2 : 0)),
-                            (byte) (n << 4), 0, (byte) (n >> 4 << 2)};
+                            (byte) (n << 4), (byte) (region >> 2), (byte) (n >> 4 << 2 | (region & 3) << 6)};
                 default: return new byte[]{1};
             }
         }
@@ -114,15 +130,26 @@ public class TunerTest {
     }
 
     static class Mem implements RadioTuner.Journal {
-        String s;
+        String s, seen;
         public String load() { return s; }
         public void save(String v) { s = v; }
         public void clear() { s = null; }
+        public String loadSeen() { return seen; }
+        public void saveSeen(String v) { seen = v; }
     }
 
-    static final long F = 145_050_000L;
+    static final long F = 145_050_000L, A = 144_390_000L;
+    static Radio r;
+    static Mem j;
+    static RadioTuner t;
 
-    static String fails(RadioTuner t, long hz) throws Exception {
+    static void fresh() {
+        r = new Radio();
+        j = new Mem();
+        t = new RadioTuner(r, j, x -> { });
+    }
+
+    static String fails(long hz) throws Exception {
         try {
             t.tune(hz);
             return null;
@@ -132,114 +159,157 @@ public class TunerTest {
     }
 
     public static void main(String[] x) throws Exception {
-        Radio r = new Radio();
-        Mem j = new Mem();
-        RadioTuner t = new RadioTuner(r, j);
+        final RadioTuner.Check RIGHT = RadioTuner.Check.RIGHT;
+        // a channel that's already there
+        fresh();
         String before = r.state();
-
-        RadioTuner.Plan p = t.plan(F);
-        ok(r.state().equals(before) && r.writes == 0 && j.s == null, "planning changes nothing");
-        ok(!p.already && p.changes.size() == 4, "the plan lists frequency, mode, dual watch and power");
+        RadioTuner.Plan p = t.plan(A);
+        ok(r.state().equals(before) && r.writes == 0 && j.s == null && !p.already, "planning changes nothing");
         for (String[] c : p.changes) System.out.println("          " + c[0] + ": " + c[1] + " -> " + c[2]);
-
-        ok(t.tune(F) == RadioTuner.Check.RIGHT && r.cur() == 252 && r.rx(252) == F && r.dual() == 0, "tuned, and the radio says so");
-        ok(RadioTuner.leftOn(j) == F, "remembers what it was left on");
-        ok(t.check(F) == RadioTuner.Check.RIGHT, "check: right");
-        r.put(252, 145_070_000L, 145_070_000L, 0, 0x54, "");
-        ok(t.check(F) == RadioTuner.Check.WRONG, "check: someone typed another frequency");
-        r.set(6, 6, 0, false);
-        ok(t.check(F) == RadioTuner.Check.WRONG, "check: someone turned the knob");
-
-        r = new Radio(); j = new Mem(); t = new RadioTuner(r, j);
-        t.tune(F);
-        t.putBack();
+        ok(t.tune(A) == RIGHT && r.cur() == 6 && r.on() == A && r.dual() == 0 && r.written.isEmpty(), "uses the saved channel, writes none");
+        ok(RadioTuner.leftOn(j) == A && t.check(A) == RIGHT, "remembers it, and checks right");
+        r.set(4, 6, 0, false);
+        ok(t.check(A) == RadioTuner.Check.WRONG, "check: someone turned the knob");
+        r.set(6, 6, 0, false); r.region = 1;
+        ok(t.check(A) == RadioTuner.Check.WRONG, "check: someone changed the group");
+        r.region = 0; t.putBack();
+        ok(!r.state().equals("") && j.s == null, "put back");
+        fresh(); t.tune(A); t.putBack();
         ok(r.state().equals(before) && j.s == null, "put back: every byte of the radio is as it was");
-        ok(r.written.equals(Collections.singleton(252)), "only the hidden slot was ever written: " + r.written);
 
-        r = new Radio(); j = new Mem(); t = new RadioTuner(r, j);
-        t.tune(F); t.tune(144_390_000L); t.retarget(144_390_000L);
-        ok(r.rx(252) == 144_390_000L && RadioTuner.leftOn(j) == 144_390_000L, "tuned again to another frequency");
+        // no channel for it: an empty one is filled and stays
+        fresh();
+        String where = r.where();
+        p = t.plan(F);
+        for (String[] c : p.changes) System.out.println("          " + c[0] + ": " + c[1] + " -> " + c[2]);
+        ok(p.changes.get(0)[0].equals("NEW"), "says a new channel will be saved");
+        ok(t.tune(F) == RIGHT && r.on() == F && r.cur() == 28 && r.written.equals(Collections.singleton(28)), "filled the last empty channel: " + r.written);
+        ok(new String(r.ch.get(28), 15, 10).equals("PKT145.050") && (r.ch.get(28)[13] & 0x42) == 0x40, "named, with the power that was in use");
         t.putBack();
-        ok(r.state().equals(before), "and still goes back to the first state");
+        ok(r.where().equals(where) && r.rx(28) == F && j.s == null, "radio back, the new channel stays");
+        r.asked = 0; r.written.clear(); t.tune(F);
+        ok(r.cur() == 28 && r.written.isEmpty() && r.asked < 15, "next time it uses that one, quickly (" + r.asked + " messages)");
+        t.putBack();
+
+        // in another group it has seen
+        fresh(); r.region = 1; t.plan(A); r.region = 0;
+        where = r.where(); before = r.state();
+        ok(t.tune(F) == RIGHT && r.region == 1 && r.cur() == 3 && r.written.isEmpty(), "found in group 2 from an earlier read, no new channel");
+        t.putBack();
+        ok(r.state().equals(before), "group and channel back");
+        r.put(1, 3, 146_520_000L, 146_520_000L, 0, 0x14, "CHANGED");
+        before = r.state();
+        String m = fails(F);
+        ok(m != null && r.state().equals(before) && j.s == null, "that channel was changed since: " + m);
+        ok(t.tune(F) == RIGHT && r.region == 0 && r.cur() == 28, "and the next try saves one instead");
+
+        // full group, and never writing over anything
+        fresh();
+        for (int i = 0; i < 30; i++) if (r.rx(i) == 0) r.put(0, i, 446_500_000L, 446_500_000L, 0, 0x54, "FULL");
+        before = r.state();
+        m = fails(F);
+        ok(m != null && r.state().equals(before), "no empty channel: " + m);
+
+        // switching from one to the other
+        fresh(); where = r.where();
+        t.tune(F); t.tune(A);
+        ok(r.on() == A && RadioTuner.leftOn(j) == A, "tuned again to another frequency");
+        t.putBack();
+        ok(r.where().equals(where), "and still goes back to the first state");
 
         // every starting point
         int bad = 0, n = 0;
-        for (int a : new int[]{4, 6, 7, 252}) for (int d = 0; d < 3; d++) for (int s = 0; s < 2; s++) {
-            r = new Radio(); r.set(a, 6, d, s == 1); before = r.state(); j = new Mem(); t = new RadioTuner(r, j);
+        for (int g = 0; g < 3; g++) for (int a : new int[]{4, 6, 9, 252}) for (int d = 0; d < 3; d++) for (int s = 0; s < 2; s++) {
+            fresh(); r.region = g; r.set(a, 6, d, s == 1); where = r.where();
             n++;
-            boolean good = t.tune(F) == RadioTuner.Check.RIGHT && r.cur() == 252;
+            boolean good = t.tune(F) == RIGHT && r.on() == F && r.cur() < 30;
             t.putBack();
-            if (!good || !r.state().equals(before)) bad++;
+            if (!good || !r.where().equals(where)) bad++;
         }
-        ok(bad == 0, n + " starting points (channel, dual watch A/B, scan, typed frequency) all come back");
+        ok(bad == 0, n + " starting points (group, channel, typed frequency, dual watch A/B, scan) all come back");
 
-        // drop the link at every message, then reconnect
-        r = new Radio(); r.set(4, 6, 2, true); before = r.state(); j = new Mem(); t = new RadioTuner(r, j);
-        t.tune(F); int msgs = r.asked; t.putBack(); int all = r.asked;
-        bad = 0;
-        int lied = 0;
-        for (int k = 0; k < all; k++) {
-            r = new Radio(); r.set(4, 6, 2, true); r.dropAt = k; j = new Mem(); t = new RadioTuner(r, j);
-            boolean said = false;
-            try { t.tune(F); if (!r.up && k < msgs - 1) lied++; t.putBack(); } catch (RadioTuner.TuneException e) { said = true; }
-            if (!said && !r.up && j.s != null) lied++;
-            // the app may have been closed too: a new tuner with only the saved text
-            r.up = true; r.dropAt = -1;
-            Mem j2 = new Mem(); j2.s = j.s;
-            new RadioTuner(r, j2).putBack();
-            if (!r.state().equals(before) || j2.s != null) { bad++; System.out.println("          drop at " + k + " not restored"); }
+        // drop the link at every message, then reconnect. With a group change, and with a new channel.
+        for (int mode = 0; mode < 2; mode++) {
+            String known = mode == 0 ? "1:3=145050000" : null;
+            fresh(); j.seen = known; r.set(4, 6, 2, true); where = r.where();
+            t.tune(F); int msgs = r.asked; t.putBack(); int all = r.asked;
+            bad = 0;
+            int lied = 0;
+            for (int k = 0; k < all; k++) {
+                fresh(); j.seen = known; r.set(4, 6, 2, true); r.dropAt = k;
+                boolean said = false;
+                try { t.tune(F); if (!r.up && k < msgs - 1) lied++; t.putBack(); } catch (RadioTuner.TuneException e) { said = true; }
+                if (!said && !r.up && j.s != null) lied++;
+                r.up = true; r.dropAt = -1;                 // the app may have been closed too: only the saved text is left
+                Mem j2 = new Mem(); j2.s = j.s;
+                new RadioTuner(r, j2, q -> { }).putBack();
+                boolean clean = r.written.isEmpty() || r.written.equals(Collections.singleton(28));
+                if (!r.where().equals(where) || j2.s != null || !clean) { bad++; System.out.println("          drop at " + k + " not restored"); }
+            }
+            ok(bad == 0, (mode == 0 ? "other group" : "new channel") + ": dropped at each of " + all + " messages, always back after reconnecting");
+            ok(lied == 0, "a drop is never reported as tuned or as put back");
+            bad = 0;
+            for (int k = 0; k <= msgs; k++) for (int q = 0; q < 16; q++) {
+                fresh(); j.seen = known; r.set(4, 6, 2, true); r.dropAt = k;
+                fails(F);
+                r.up = true; r.asked = 0; r.dropAt = q;
+                try { t.putBack(); } catch (RadioTuner.TuneException ignored) { }
+                r.up = true; r.dropAt = -1;
+                t.putBack();
+                if (!r.where().equals(where)) bad++;
+            }
+            ok(bad == 0, "dropped twice, in the repair too: still comes back");
         }
-        ok(bad == 0, "dropped at each of " + all + " messages: always back after reconnecting");
-        ok(lied == 0, "a drop is never reported as tuned or as put back");
-        // drop during tuning, then again at every message of the repair
-        bad = 0;
-        for (int k = 0; k < msgs; k++) for (int m = 0; m < 14; m++) {
-            r = new Radio(); r.set(4, 6, 2, true); r.dropAt = k; j = new Mem(); t = new RadioTuner(r, j);
-            fails(t, F);
-            r.up = true; r.asked = 0; r.dropAt = m;
-            try { t.putBack(); } catch (RadioTuner.TuneException ignored) { }
-            r.up = true; r.dropAt = -1;
-            t.putBack();
-            if (!r.state().equals(before)) bad++;
-        }
-        ok(bad == 0, "dropped twice, in the repair too: still comes back");
 
         // awkward radios
-        before = new Radio().state();
-        r = new Radio(); r.silentSettings = true; j = new Mem(); t = new RadioTuner(r, j);
-        ok(t.tune(F) == RadioTuner.Check.RIGHT, "firmware that doesn't answer a settings write");
-        r = new Radio(); r.refuseSlot = true; j = new Mem(); t = new RadioTuner(r, j);
-        String m = fails(t, F);
-        ok(m != null && r.state().equals(before), "radio refuses the frequency: " + m);
-        r = new Radio(); r.ignoreSelect = true; j = new Mem(); t = new RadioTuner(r, j);
-        m = fails(t, F);
+        fresh(); r.silentSettings = true;
+        ok(t.tune(A) == RIGHT, "firmware that doesn't answer a settings write");
+        fresh(); before = r.state(); r.refuseWrite = true;
+        m = fails(F);
+        ok(m != null && r.state().equals(before), "radio refuses the new channel: " + m);
+        fresh(); r.ignoreSelect = true;
+        m = fails(A);
         ok(m != null && r.state().equals(before) && j.s == null, "radio doesn't switch: " + m);
-        r = new Radio(); r.needsDual = true; j = new Mem(); t = new RadioTuner(r, j);
-        ok(t.tune(F) == RadioTuner.Check.RIGHT && r.dual() == 1 && r.a() == 252, "radio that won't drop dual watch: uses side A");
+        fresh(); j.seen = "1:3=145050000"; r.ignoreRegion = true;
+        m = fails(F);
+        ok(m != null && r.state().equals(before) && j.s == null, "group doesn't switch: " + m);
+        fresh(); r.needsDual = true;
+        ok(t.tune(A) == RIGHT && r.dual() == 1 && r.a() == 6, "radio that won't drop dual watch: uses side A");
         t.putBack();
         ok(r.state().equals(before), "and goes back");
-        r = new Radio(); r.staleStatus = true; j = new Mem(); t = new RadioTuner(r, j);
-        ok(t.tune(F) == RadioTuner.Check.LOOK, "status names another channel: asks the user to look");
-        r = new Radio(); r.ch.remove(252); j = new Mem(); t = new RadioTuner(r, j);
-        ok(t.tune(F) == RadioTuner.Check.RIGHT, "slot never used before");
-        t.putBack();
-        ok(r.cur() == 4 && r.dual() == 1 && j.s == null, "and the channel comes back");
-        r = new Radio(); j = new Mem(); t = new RadioTuner(r, j);
-        ok(fails(t, 223_540_000L) != null && r.writes == 0, "a band the radio can't transmit on is refused before any change");
-        r = new Radio(); r.set(7, 6, 0, false); t = new RadioTuner(r, new Mem());
-        ok(t.plan(F).already, "already on it: nothing to change");
+        fresh(); r.staleStatus = true;
+        ok(t.tune(A) == RadioTuner.Check.LOOK, "status names another channel: asks the user to look");
+        fresh();
+        ok(fails(223_540_000L) != null && r.writes == 0, "a band the radio can't transmit on is refused before any change");
+        fresh(); r.set(6, 6, 0, false);
+        ok(t.plan(A).already, "already on it: nothing to change");
+        fresh(); r.put(0, 252, A, A, 0, 0x14, ""); r.set(252, 6, 0, false);
+        ok(!t.plan(A).already, "on it, but typed in: moved to a channel, since typed frequencies don't send packets");
 
         // the user takes over
-        r = new Radio(); j = new Mem(); t = new RadioTuner(r, j);
-        t.tune(F); r.set(7, 6, 0, false); t.putBack();
-        ok(r.a() == 7 && r.dual() == 1 && r.rx(252) == 446_000_000L && j.s == null, "user moved to another channel: that stays, the slot and dual watch go back");
+        fresh(); t.tune(A); r.set(9, 6, 0, false); before = r.state(); t.putBack();
+        ok(r.state().equals(before) && j.s == null, "user moved to another channel: the radio is left alone");
 
-        Mem junk = new Mem(); junk.s = "garbage;;";
-        ok(RadioTuner.leftOn(junk) == 0, "a damaged note is ignored");
+        // what 2.0 may have left behind
+        fresh(); before = r.state();
+        String old = "1;145050000;" + hex(r.settings) + ";" + hex(r.ch.get(252));
+        r.put(0, 252, F, F, 0, 0x14, ""); r.set(252, 6, 0, false); j.s = old;
+        ok(RadioTuner.leftOn(j) == F, "sees what 2.0 left");
+        t.putBack();
+        ok(r.state().equals(before) && j.s == null, "and undoes it");
+
+        Mem junk = new Mem(); junk.s = "garbage;;"; junk.seen = "x:y=z;;";
+        ok(RadioTuner.leftOn(junk) == 0 && new RadioTuner(new Radio(), junk, q -> { }).tune(A) == RIGHT, "damaged notes are ignored");
         byte[] msg = RadioTuner.message(13, new byte[]{5});
         ok(Arrays.equals(msg, new byte[]{0, 2, 0, 13, 5}) && RadioTuner.replyTo(msg) == -1
                 && RadioTuner.replyTo(new byte[]{0, 2, (byte) 0x80, 13, 0}) == 13, "message layout");
         System.out.println(fails == 0 ? "TunerTest: all passed" : "TunerTest: " + fails + " FAILED");
         if (fails > 0) System.exit(1);
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder s = new StringBuilder();
+        for (byte c : b) s.append(String.format("%02x", c & 0xFF));
+        return s.toString();
     }
 }
