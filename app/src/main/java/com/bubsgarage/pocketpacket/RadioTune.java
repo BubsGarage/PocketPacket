@@ -22,8 +22,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * Automatic tuning for the BTECH UV-Pro while the monitor is connected to it over Bluetooth.
  *
- *  - Holds back everything PocketPacket would transmit until the radio is known to be on the right frequency,
- *    and again if it's moved off it (the radio is asked every few seconds).
+ *  - Holds back everything PocketPacket would transmit until the radio is known to be on the right frequency.
+ *  - The UV-Pro doesn't take the control link while the KISS link is open. So they take turns: the monitor lets go
+ *    of the KISS link, the frequency is set and checked, and the KISS link comes back. A radio that does take both
+ *    at once is found out on the first try; then it's also asked every few seconds if it's still on the frequency.
  *  - Puts the radio back a minute after the session ends, when the monitor stops, or when another HRL app takes
  *    the radio. After a dropped connection it does it as soon as the radio is connected again.
  *
@@ -35,6 +37,8 @@ final class RadioTune {
     static final long IDLE_BACK = 60_000;                     // how long after a session the radio goes back
     private static final long QUIET = 2500;                   // no frames sent for this long before retuning
     private static final String KEY_BEFORE = "tuneBefore:";   // + the radio's address: how it was before tuning
+    private static final String KEY_TURNS = "tuneTurns:";     // + the address: one Bluetooth link at a time
+    private static final long TURN_MAX = 180_000;             // a question left open: the KISS link comes back anyway
     static final String APRS = "APRS";
 
     interface Result<T> {
@@ -60,6 +64,11 @@ final class RadioTune {
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "PocketPacket-tune"));
 
     private RadioControl ctl;                       // worker thread only
+    private volatile boolean inTurn;                // the KISS link is closed so we can have the radio
+    private volatile long turnAt;
+    private volatile boolean opening;               // the KISS link isn't open yet
+    private volatile boolean hurry;                 // another app is waiting for the radio
+    private volatile int holdNo;                    // counts holdBack(), so an old letGo() can't undo a newer one
     private boolean lookOk;                         // worker: the user checked the screen themselves
     private int silent;                             // worker: checks in a row without an answer
     private volatile String addr = "";
@@ -119,23 +128,52 @@ final class RadioTune {
 
     /** Why nothing may go out right now, or null. */
     String held() {
-        return hold;
+        return inTurn && hold == null ? "the radio's frequency is being set" : hold;
+    }
+
+    /** The radio takes one Bluetooth link at a time (known after the first try). */
+    boolean takesTurns() {
+        return prefs.getBoolean(KEY_TURNS + addr, false);
+    }
+
+    /** The KISS link is closed for a moment. */
+    boolean inTurn() {
+        return inTurn;
+    }
+
+    void hurry() {
+        hurry = true;
     }
 
     /** The same for APRS: not on a gateway's or node's frequency either. */
     String heldForAprs() {
-        String h = hold;
+        String h = held();
         if (h != null) return h;
         return tunedHz != 0 && !APRS.equals(tunedFor) ? "the radio is on " + tunedFor + "'s frequency" : null;
     }
 
     /** Nothing goes out until letGo(): the user is being asked, or the radio is being set. */
     void holdBack() {
+        holdNo++;
         hold = "waiting for the radio's frequency";
     }
 
     void letGo() {
-        if (!moved) hold = null;
+        letGo(null);
+    }
+
+    /** Ends the turn (the KISS link comes back) and allows transmitting again, then runs next on the main thread. */
+    void letGo(Runnable next) {
+        final int no = holdNo;
+        worker.execute(() -> {
+            final boolean ok = endTurn();
+            main.post(() -> {
+                if (no == holdNo && !moved) hold = null;
+                if (next == null) return;
+                if (ok) next.run();
+                else tell("The Bluetooth connection didn't come back. Start the monitor and try again", true);
+            });
+        });
     }
 
     // ================================================================ from the screens
@@ -166,8 +204,12 @@ final class RadioTune {
 
     void putBack(Result<Boolean> r) {
         run(r, () -> {
-            waitQuiet();
-            backNow();
+            try {
+                waitQuiet();
+                backNow();
+            } finally {
+                endTurn();
+            }
             return true;
         });
     }
@@ -184,6 +226,7 @@ final class RadioTune {
                 Log.w(TAG, "tune", e);
                 err = "something went wrong (" + e.getClass().getSimpleName() + ")";
             }
+            if (err != null) endTurn();              // the by-hand pop-up comes next, and that needs the KISS link
             final T value = v;
             final String error = err;
             main.post(() -> r.done(value, error));
@@ -192,31 +235,37 @@ final class RadioTune {
 
     // ================================================================ from the monitor's thread
 
-    /** The radio just connected: if it was left tuned, put it back before anything is transmitted. */
-    void onConnected(String address) {
+    /** About to connect: if a drop left the radio tuned, put it back first, while nobody else has the link. */
+    void beforeOpen(String address) {
         addr = address;
         ending = false;
         moved = false;
-        // in APRS mode a beacon would go out at once: not before the frequency has been asked about
-        final String after = PacketMonitor.get().aprs.enabled ? "waiting for the APRS frequency" : null;
-        if (leftOn(address) == 0) {
-            hold = after;
-            connected = true;
-            return;
-        }
-        holdBack();
+        hurry = false;
+        if (leftOn(address) == 0) return;
+        opening = true;
         String on = GatewayList.mhz(leftOn(address));
         String err = wait(() -> {
-            backNow();
+            try {
+                backNow();
+            } finally {
+                closeControl();
+            }
             return true;
-        }, 25_000);
-        hold = after;
-        connected = true;
+        }, 40_000);
+        opening = false;
+        SystemClock.sleep(800);                        // the radio needs a moment between links
         tell(err == null ? "The radio is back how it was (it had been left on " + on + ")"
                 : "Couldn't put the radio back from " + on + " yet: " + err, err != null);
     }
 
-    /** The monitor is stopping and the radio is still connected. Blocks until it's back, a few seconds at most. */
+    void onConnected() {
+        // in APRS mode a beacon would go out at once: not before the frequency has been asked about
+        holdNo++;
+        hold = PacketMonitor.get().aprs.enabled ? "waiting for the APRS frequency" : null;
+        connected = true;
+    }
+
+    /** The monitor is stopping and the radio is still there. Blocks until it's back, some seconds at most. */
     void beforeClose() {
         ending = true;
         connected = false;
@@ -226,7 +275,7 @@ final class RadioTune {
                 waitQuiet();
                 backNow();
                 return true;
-            }, 5500);
+            }, hurry ? 4500 : takesTurns() ? 15_000 : 5500);
             if (err != null) tell("The radio is still on " + GatewayList.mhz(tunedHz == 0 ? leftOn(addr) : tunedHz)
                     + ". PocketPacket puts it back when you connect again", true);
         }
@@ -243,10 +292,12 @@ final class RadioTune {
         idleSince = 0;
         moved = false;
         hold = null;
-        worker.execute(() -> {
+        wait(() -> {
             closeControl();
+            inTurn = false;
             lookOk = false;
-        });
+            return true;
+        }, 1000);
         if (hz != 0 && !ending) tell("The radio is still on " + GatewayList.mhz(hz)
                 + ". Connect again and PocketPacket puts it back", true);
     }
@@ -295,24 +346,59 @@ final class RadioTune {
         };
     }
 
-    /** The tuner, with its control link open. */
+    /** The tuner, with its control link open: next to the KISS link if the radio allows it, else in its place. */
     private RadioTuner tuner() throws Exception {
         String a = addr;
-        if (a.isEmpty() || !PacketMonitor.get().tncOpen()) throw new java.io.IOException("not connected");
-        if (ctl == null || !ctl.up()) {
-            closeControl();
-            // the monitor already has the radio; this makes sure no other HRL app does, like every new connection
-            String other = RadioHandoff.claimQuietly(ctx, a, PacketMonitor.get().btName());
-            if (other != null) throw new java.io.IOException(other);
-            BluetoothAdapter ad = BtTnc.adapter(ctx);
-            if (ad == null) throw new java.io.IOException("no Bluetooth");
-            BluetoothDevice d = PacketMonitor.get().tncDevice();
+        PacketMonitor m = PacketMonitor.get();
+        if (a.isEmpty() || !(m.tncOpen() || inTurn || opening || ending)) throw new java.io.IOException("not connected");
+        if (ctl != null && ctl.up()) return new RadioTuner(ctl, journal(a));
+        closeControl();
+        // the monitor already has the radio; this makes sure no other HRL app does, like every new connection
+        String other = RadioHandoff.claimQuietly(ctx, a, m.btName());
+        if (other != null) throw new java.io.IOException(other);
+        BluetoothAdapter ad = BtTnc.adapter(ctx);
+        if (ad == null) throw new java.io.IOException("no Bluetooth");
+
+        if (m.tncOpen() && !takesTurns()) {
+            BluetoothDevice d = m.tncDevice();
             RadioControl c = new RadioControl();
-            String err = c.open(ctx, d != null ? d : ad.getRemoteDevice(a));
-            if (err != null) throw new java.io.IOException(err);
-            ctl = c;
+            String err = c.open(ctx, d != null ? d : ad.getRemoteDevice(a), 6);
+            if (err == null) {
+                ctl = c;
+                return new RadioTuner(ctl, journal(a));
+            }
+            Log.w(TAG, "both links at once: " + err + "; taking turns from now on");
+            prefs.edit().putBoolean(KEY_TURNS + a, true).apply();
         }
+        if (m.tncOpen()) {
+            // while the monitor closes down, its thread is waiting for us and can't step aside
+            if (ending || !m.stepAside()) throw new java.io.IOException("the packet link didn't make room");
+            inTurn = true;
+        }
+        turnAt = SystemClock.elapsedRealtime();
+        Thread.sleep(700);                             // the radio needs a moment before it can be found again
+        BluetoothDevice found = RadioControl.find(ad, a, 8000);
+        RadioControl c = new RadioControl();
+        String err = c.open(ctx, found != null ? found : ad.getRemoteDevice(a), 10);
+        if (err != null) {
+            endTurn();
+            throw new java.io.IOException(err);
+        }
+        ctl = c;
         return new RadioTuner(ctl, journal(a));
+    }
+
+    /** Gives the radio back to the KISS link. True if that link is open. */
+    private boolean endTurn() {
+        if (!inTurn) return PacketMonitor.get().tncOpen();
+        closeControl();
+        try {
+            return PacketMonitor.get().comeBack();
+        } catch (InterruptedException e) {
+            return false;
+        } finally {
+            inTurn = false;
+        }
     }
 
     private void closeControl() {
@@ -386,6 +472,10 @@ final class RadioTune {
         try {
             long hz = tunedHz;
             PacketMonitor m = PacketMonitor.get();
+            if (inTurn) {
+                if (SystemClock.elapsedRealtime() - turnAt > TURN_MAX) endTurn();
+                return;
+            }
             if (hz == 0 || ending || !m.tncOpen()) return;
 
             boolean aprsNow = APRS.equals(tunedFor) && m.aprs.enabled;
@@ -396,6 +486,8 @@ final class RadioTune {
                 finishSession();
                 return;
             }
+
+            if (takesTurns()) return;                    // can't be asked while the KISS link is in use
 
             RadioTuner.Check c;
             try {
@@ -445,6 +537,8 @@ final class RadioTune {
             }
         } catch (Exception e) {
             tell("Couldn't put the radio back yet: " + e.getMessage(), true);
+        } finally {
+            endTurn();
         }
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1
+- UV-Pro tuning: fixes "PocketPacket couldn't tune it: the radio didn't answer in time". The radio doesn't take
+  the tuning link while its packet link is open, so PocketPacket now lets go of packet for a few seconds, sets
+  and checks the frequency, and brings packet back before it transmits.
+- Because of that, PocketPacket can't see a channel change on the radio during a session. The pop-up says so.
+- If tuning still fails, the message says how far it got.
+
 ## 2.0
 - Automatic tuning for the BTECH UV-Pro over Bluetooth. Pick a Winlink gateway or a saved station and
   PocketPacket offers to put the radio on its frequency. It shows what will change and asks first.

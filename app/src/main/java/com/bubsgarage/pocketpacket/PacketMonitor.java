@@ -371,10 +371,9 @@ public final class PacketMonitor {
         if (btMode) {
             if (txHeld() != null) return false;
             BtTnc t = tnc;
-            if (t != null && t.isOpen()) {
-                sentLast = SystemClock.elapsedRealtime();
-                t.write(Kiss.encodeData(frame));
-            }
+            if (t == null || !t.isOpen()) return false;
+            sentLast = SystemClock.elapsedRealtime();
+            t.write(Kiss.encodeData(frame));
         } else {
             Transmitter t = tx;
             if (t != null) t.send(frame);
@@ -398,6 +397,27 @@ public final class PacketMonitor {
     boolean tncOpen() {
         BtTnc t = tnc;
         return running && btMode && t != null && t.isOpen() || closing && t != null && t.isOpen();
+    }
+
+    // The UV-Pro takes one Bluetooth link at a time, so the KISS link steps aside while the frequency is set.
+    private static final int RUN = 0, STEP_ASIDE = 1, ASIDE = 2, COME_BACK = 3;
+    private volatile int turn = RUN;
+
+    /** Closes the KISS link but keeps the monitor running. Blocking. False if it couldn't. */
+    boolean stepAside() throws InterruptedException {
+        if (!tncOpen() || closing) return false;
+        turn = STEP_ASIDE;
+        for (int i = 0; i < 100 && running && turn != ASIDE; i++) Thread.sleep(50);
+        if (turn != ASIDE) turn = RUN;                 // it never got to it: carry on as before
+        return running && turn == ASIDE;
+    }
+
+    /** Opens the KISS link again. Blocking. False when it didn't come back (the monitor then stops by itself). */
+    boolean comeBack() throws InterruptedException {
+        if (turn == RUN) return tncOpen();
+        turn = COME_BACK;
+        for (int i = 0; i < 1200 && running && turn != RUN; i++) Thread.sleep(50);
+        return running && turn == RUN && tncOpen();
     }
 
     private volatile boolean closing;               // stopping, but the Bluetooth link is still open
@@ -789,6 +809,8 @@ public final class PacketMonitor {
 
         @Override
         public void release(Context c) {
+            RadioTune t = RadioTune.ifUsed();
+            if (t != null) t.hurry();                // the other app only waits a few seconds
             MonitorService.stop(c);
         }
     };
@@ -1011,9 +1033,12 @@ public final class PacketMonitor {
         for (int i = 0; i < 70 && btHeld.get() > 1 && running; i++) SystemClock.sleep(100);
         input = "Bluetooth TNC (connecting to " + name + ")";
         sampleRate = 0;
+        final RadioTune tune = RadioTune.isUvPro(btName) ? RadioTune.get(ctx) : null;
+        turn = RUN;
+        if (tune != null) tune.beforeOpen(btAddr);      // puts the radio back first if a drop left it tuned
         postStatus("Connecting to Bluetooth TNC " + name + " ...", true);
         final boolean[] lost = {false};
-        BtTnc.Result r = BtTnc.open(ctx, btAddr, name, btLe, new BtTnc.Listener() {
+        final BtTnc.Listener ears = new BtTnc.Listener() {
             @Override
             public void onFrame(byte[] ax25) {
                 onFrameBytes(ax25);
@@ -1023,7 +1048,10 @@ public final class PacketMonitor {
             public void onClosed(String why) {
                 lost[0] = true;
             }
-        }, step -> postStatus(step, true));
+        };
+        final String at = btAddr;
+        final boolean le = btLe;
+        BtTnc.Result r = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
         if (r.tnc == null || !running) {
             if (r.tnc != null) r.tnc.close();
             running = false;
@@ -1034,17 +1062,39 @@ public final class PacketMonitor {
         }
         tnc = r.tnc;
         input = "Bluetooth TNC (" + name + ", " + r.tnc.kind() + ")";
-        // TNC timing, in KISS units of 10 ms
-        tnc.write(Kiss.encodeParam(Kiss.TXDELAY, txDelayMs / 10));
-        tnc.write(Kiss.encodeParam(Kiss.PERSIST, 63));
-        tnc.write(Kiss.encodeParam(Kiss.SLOTTIME, 10));
-        tnc.write(Kiss.encodeParam(Kiss.TXTAIL, Math.max(1, txTailMs / 10)));
+        tncTiming(r.tnc);
         postStatus("Listening: " + input, true);
-        RadioTune tune = RadioTune.isUvPro(btName) ? RadioTune.get(ctx) : null;
-        if (tune != null) tune.onConnected(btAddr);     // puts the radio back first if a drop left it tuned
+        if (tune != null) tune.onConnected();
         runPending();
 
-        while (running && tnc.isOpen()) {
+        boolean aside = false;                           // we closed the link ourselves, for the control link
+        while (running && (tnc.isOpen() || turn != RUN)) {
+            if (turn == STEP_ASIDE) {
+                tnc.close();
+                aside = true;
+                postStatus("Setting the radio's frequency ...", true);
+                turn = ASIDE;
+            }
+            if (turn == ASIDE) {
+                SystemClock.sleep(50);
+                continue;
+            }
+            if (turn == COME_BACK) {
+                BtTnc.Result b = null;
+                for (int i = 0; i < 3 && running && (b == null || b.tnc == null); i++) {
+                    SystemClock.sleep(i == 0 ? 600 : 1500);      // the radio needs a moment between links
+                    b = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
+                }
+                if (b == null || b.tnc == null) {
+                    lost[0] = true;
+                    break;
+                }
+                tnc = b.tnc;
+                tncTiming(b.tnc);
+                aside = false;
+                postStatus("Listening: " + input, true);
+                turn = RUN;
+            }
             link.tick();
             runner.tick();
             aprs.tick();
@@ -1054,14 +1104,15 @@ public final class PacketMonitor {
                 break;
             }
         }
-        boolean dropped = lost[0] || !tnc.isOpen();
+        boolean dropped = lost[0] || !tnc.isOpen() && !aside;
         boolean wanted = running;                        // nobody asked it to stop
         link.abort();
         if (tune != null) {
             if (dropped) tune.onGone();
             else {
+                if (tune.takesTurns()) tnc.close();
                 closing = true;
-                tune.beforeClose();                      // puts the radio back while it's still connected
+                tune.beforeClose();                      // puts the radio back before anyone else gets it
                 closing = false;
             }
         }
@@ -1073,6 +1124,14 @@ public final class PacketMonitor {
             notice("The Bluetooth TNC disconnected", true);
             postStatus("Bluetooth TNC disconnected. Is it on and in range?", false);
         }
+    }
+
+    /** TNC timing, in KISS units of 10 ms. */
+    private void tncTiming(BtTnc t) {
+        t.write(Kiss.encodeParam(Kiss.TXDELAY, txDelayMs / 10));
+        t.write(Kiss.encodeParam(Kiss.PERSIST, 63));
+        t.write(Kiss.encodeParam(Kiss.SLOTTIME, 10));
+        t.write(Kiss.encodeParam(Kiss.TXTAIL, Math.max(1, txTailMs / 10)));
     }
 
     private void failPending(String why) {

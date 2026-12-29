@@ -139,7 +139,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private AtomicBoolean dlCancel = null;
     private boolean installPending = false;     // waiting for "Allow from this source"
 
-    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8;
+    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8, REQ_TUNE = 9;
     private static final int REQ_WL_PHOTO = 6, REQ_WL_FILE = 7;     // picking a Winlink attachment
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
@@ -2446,6 +2446,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage("Switch to PACKET mode (and your gateway's frequency) first", ALERT);
             return;
         }
+        if (wl().busy() || !PacketMonitor.get().link().isIdle()) {
+            winlinkGo();                        // it says what's in the way
+            return;
+        }
         final long hz = gatewayHz();
         final String call = wlSettings().gateway;
         if (!canTune()) {
@@ -3011,6 +3015,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             winlinkGo();
         };
         if (canTune()) {
+            if (!PacketMonitor.get().link().isIdle()) {
+                showMessage("The radio link is busy. Disconnect the terminal first", ALERT);
+                return;
+            }
             withRadio(() -> offerTune(g.hz, g.call, go, why -> tuneDialog(g.mhz() + " MHz", g.call, why, go)));
             return;
         }
@@ -3034,6 +3042,19 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     /** Runs next once the Bluetooth radio is connected, starting the monitor if it's off. */
     private void withRadio(Runnable next) {
+        if (!btScanPermitted() && afterPermission == null) {
+            // finding the radio for tuning takes a Bluetooth scan. Refused is fine too: then its address has to do
+            afterPermission = () -> withRadioNow(next);
+            requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_TUNE);
+            return;
+        }
+        withRadioNow(next);
+    }
+
+    private Runnable afterPermission = null;
+
+    private void withRadioNow(Runnable next) {
         if (PacketMonitor.get().tncOpen() && RadioTune.get(this).connected()) {
             next.run();
             return;
@@ -3063,7 +3084,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private void offerTune(long hz, String who, Runnable ready, java.util.function.Consumer<String> byHand) {
         final RadioTune t = RadioTune.get(this);
         t.holdBack();
-        showMessage("Asking the radio ...", HOT);
+        showMessage(t.takesTurns() ? "Asking the radio (about 10 seconds) ..." : "Asking the radio ...", HOT);
         render(false);
         if (t.tunedHz() == hz && !t.moved()) {
             t.recheck(hz, (c, err) -> {
@@ -3081,10 +3102,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void tuned(long hz, Runnable ready) {
-        RadioTune.get(this).letGo();
-        showMessage("The radio is on " + GatewayList.mhz(hz) + " MHz", HOT);
+        RadioTune t = RadioTune.get(this);
+        showMessage("The radio is on " + GatewayList.mhz(hz) + " MHz" + (t.inTurn() ? ". Bringing packet back ..." : ""), HOT);
         render(false);
-        ready.run();
+        t.letGo(() -> {
+            if (gone()) return;
+            ready.run();
+            render(false);
+        });
     }
 
     private void planTune(RadioTune t, long hz, String who, Runnable ready, java.util.function.Consumer<String> byHand) {
@@ -3109,9 +3134,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             b.add(new TermView.Row());
             boxText(b, "None of your saved channels are changed. The radio goes back how it was "
                     + (aprs ? "when you leave APRS mode or stop the monitor." : "a minute after you're done."), SEC0);
+            if (t.takesTurns()) boxText(b, "Don't change its channel until then: PocketPacket can't see that while it's on packet.", SUB);
             hrlDialog("TUNE THE UV-PRO TO " + GatewayList.mhz(hz) + "?", b, () -> cancelTune(t),
                     new Btn("YES, TUNE IT", HOT, () -> doTune(t, hz, who, ready, byHand)),
-                    new Btn("I'LL SET IT MYSELF", SEC0, () -> byHand.accept(null)),
+                    new Btn("I'LL SET IT MYSELF", SEC0, () -> {
+                        t.letGo();                  // packet comes back while they set it; the pop-up holds again
+                        t.holdBack();
+                        byHand.accept(null);
+                    }),
                     new Btn(aprs ? "LEAVE IT AS IT IS" : "CANCEL", DIM, () -> cancelTune(t)));
         });
     }
@@ -3368,8 +3398,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     /** Says what to set the radio to, and only goes on when the user says it's done. why: a line above it, or null. */
     private void tuneDialog(String freq, String who, String why, Runnable ready) {
         final int inner = COLS - 4;
+        final RadioTune t = canTune() ? RadioTune.get(this) : null;
         Runnable release = () -> {
-            RadioTune t = RadioTune.ifUsed();
             if (t != null) t.letGo();
         };
         List<TermView.Row> b = new ArrayList<>();
@@ -3383,8 +3413,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         boxText(b, "FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to.", SEC0);
         hrlDialog("SET THE RADIO FREQUENCY", b, release,
                 new Btn("RADIO IS SET: CONNECT", HOT, () -> {
-                    release.run();
-                    ready.run();
+                    if (t == null) ready.run();
+                    else t.letGo(ready);
                 }),
                 new Btn("CANCEL", DIM, release));
     }
@@ -4273,6 +4303,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         boolean aprs = !aprsMode();
         final RadioTune t = canTune() ? RadioTune.get(this) : null;
         final boolean open = t != null && PacketMonitor.get().tncOpen();
+        if (t != null && (t.inTurn() || t.writing())) {
+            showMessage("The radio is being set. Try again in a few seconds", ALERT);
+            return;
+        }
         if (open && (!PacketMonitor.get().link().isIdle() || wl().busy() || t.writing())) {
             showMessage("Disconnect first, then switch modes", ALERT);
             return;
@@ -5662,6 +5696,11 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 showMessage("No location: set a fixed position (APRS 5) to beacon", ALERT);
             }
         }
+        if (requestCode == REQ_TUNE && afterPermission != null) {
+            Runnable next = afterPermission;
+            afterPermission = null;
+            next.run();
+        }
         if (requestCode == REQ_FIND) {
             if (locationOk()) locate();
             else showMessage("No location permission. Type your grid square instead", ALERT);
@@ -5707,7 +5746,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             handler.postDelayed(() -> render(false), 400);
             if (canTune() && aprsMode() && !startingFor) {
                 RadioTune.get(this);                     // from here on it holds beacons back until we've asked
-                whenConnected(this::offerAprs, 200, false);
+                whenConnected(() -> withRadio(this::offerAprs), 200, false);
             }
             return;
         }

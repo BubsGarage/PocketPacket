@@ -1,6 +1,7 @@
 package com.bubsgarage.pocketpacket;
 
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
@@ -8,6 +9,10 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.os.Build;
 import android.util.Log;
@@ -20,7 +25,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The UV-Pro's command link (BLE), next to the KISS one: read and set the frequency. One question at a time.
+ * The UV-Pro's command link (BLE): read and set the frequency. One question at a time.
  * Only RadioTune opens it, after RadioHandoff has got the radio. Blocking: never on the main thread.
  *
  * Adapted from PocketRepeater's RadioLink.java (Bub's Garage, MIT), cut down to what tuning needs. The service
@@ -40,20 +45,72 @@ final class RadioControl implements RadioTuner.Port {
     private volatile BluetoothGattCharacteristic out;
     private volatile CountDownLatch written;
     private volatile boolean ready;
-    private volatile String failure = "the radio didn't answer in time";
+    private volatile String failure;
+    private volatile String stage = "connecting";      // how far it got, for the message
+    private volatile boolean asked;                    // services asked for
+
+    /**
+     * Looks for the radio in a BLE scan: by its address, or by name when it shows another address for BLE. Null when
+     * it isn't there, or when there's more than one UV-Pro around and no telling which is ours.
+     */
+    static BluetoothDevice find(BluetoothAdapter a, String address, long ms) throws InterruptedException {
+        final BluetoothLeScanner sc = a.getBluetoothLeScanner();
+        if (sc == null) return null;
+        final BluetoothDevice[] exact = {null};
+        final java.util.Map<String, BluetoothDevice> named = new java.util.concurrent.ConcurrentHashMap<>();
+        final CountDownLatch got = new CountDownLatch(1);
+        ScanCallback cb = new ScanCallback() {
+            @Override
+            public void onScanResult(int type, ScanResult r) {
+                BluetoothDevice d = r.getDevice();
+                String n = r.getScanRecord() == null ? null : r.getScanRecord().getDeviceName();
+                if (d.getAddress().equalsIgnoreCase(address)) {
+                    exact[0] = d;
+                    got.countDown();
+                } else if (RadioTune.isUvPro(n)) {
+                    named.put(d.getAddress(), d);
+                }
+            }
+        };
+        try {
+            sc.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb);
+        } catch (SecurityException | IllegalStateException e) {
+            return null;                                       // not allowed to scan: the caller tries the address as it is
+        }
+        try {
+            long end = System.currentTimeMillis() + ms, early = System.currentTimeMillis() + 2000;
+            while (System.currentTimeMillis() < end) {
+                if (got.await(200, TimeUnit.MILLISECONDS)) return exact[0];
+                if (System.currentTimeMillis() > early && !named.isEmpty()) break;
+            }
+        } finally {
+            try {
+                sc.stopScan(cb);
+            } catch (Exception ignored) {
+            }
+        }
+        return named.size() == 1 ? named.values().iterator().next() : null;
+    }
 
     /** Null when connected, or why not. */
-    String open(Context c, BluetoothDevice d) throws InterruptedException {
+    String open(Context c, BluetoothDevice d, int seconds) throws InterruptedException {
         try {
             gatt = d.connectGatt(c.getApplicationContext(), false, cb, BluetoothDevice.TRANSPORT_LE);
         } catch (SecurityException e) {
             return "PocketPacket needs Bluetooth permission";
         }
         if (gatt == null) return "Bluetooth didn't start the connection";
-        opened.await(12, TimeUnit.SECONDS);
+        long end = System.currentTimeMillis() + seconds * 1000L;
+        while (System.currentTimeMillis() < end && !opened.await(1500, TimeUnit.MILLISECONDS)) {
+            // some phones never answer the packet size request: carry on without it
+            BluetoothGatt g = gatt;
+            if (g != null && stage.equals("agreeing on packet size")) services(g);
+        }
         if (!ready) {
+            String why = failure != null ? failure : "the radio didn't answer in time (" + stage + ")";
+            Log.w(TAG, "radio control: " + why);
             close();
-            return failure;
+            return why;
         }
         return null;
     }
@@ -70,8 +127,15 @@ final class RadioControl implements RadioTuner.Port {
         }
     }
 
+    private synchronized void services(BluetoothGatt g) {
+        if (asked) return;
+        asked = true;
+        stage = "reading its services";
+        g.discoverServices();
+    }
+
     private void fail(String why) {
-        failure = why;
+        if (failure == null) failure = why;
         opened.countDown();
     }
 
@@ -139,10 +203,11 @@ final class RadioControl implements RadioTuner.Port {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
             if (state == BluetoothProfile.STATE_CONNECTED) {
-                if (!g.requestMtu(247)) g.discoverServices();
+                stage = "agreeing on packet size";
+                if (!g.requestMtu(247)) services(g);
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 ready = false;
-                fail("the control link closed (status " + status + ")");
+                fail("the tuning link closed while " + stage + " (status " + status + ")");
                 try {
                     g.close();
                 } catch (Exception ignored) {
@@ -153,7 +218,7 @@ final class RadioControl implements RadioTuner.Port {
 
         @Override
         public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
-            g.discoverServices();
+            services(g);
         }
 
         @Override
@@ -166,6 +231,7 @@ final class RadioControl implements RadioTuner.Port {
                 fail("this radio can't be tuned over Bluetooth");
                 return;
             }
+            stage = "turning on its answers";
             g.setCharacteristicNotification(in, true);
             BluetoothGattDescriptor d = in.getDescriptor(BtTnc.CCCD);
             if (d == null) {

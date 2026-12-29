@@ -197,8 +197,9 @@ final class HelpText {
             "- Pick a Winlink gateway or a saved station and PocketPacket offers to put the UV-Pro on its "
                     + "frequency. In APRS mode it offers your region's APRS frequency. It shows what will change and "
                     + "does nothing until you say yes.",
-            "- Nothing is transmitted until the radio reads back the right frequency. PocketPacket keeps checking, "
-                    + "and stops transmitting if the radio is moved.",
+            "- Nothing is transmitted until the radio reads back the right frequency.",
+            "- The radio takes one Bluetooth link at a time, so packet stops for a few seconds while the frequency is "
+                    + "set. Don't change the radio's channel during a session: PocketPacket can't see that.",
             "- Your saved channels are never changed. It uses the radio's own any-frequency mode (what holding * "
                     + "on the radio does), and turns dual watch and scan off while it's in use.",
             "- The radio goes back how it was a minute after you're done, or when the monitor stops. A line on the "
