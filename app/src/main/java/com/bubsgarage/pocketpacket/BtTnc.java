@@ -77,6 +77,9 @@ abstract class BtTnc {
 
     abstract void close();
 
+    /** The radio or TNC at the other end. */
+    abstract BluetoothDevice device();
+
     // ---- giving up on a connection that's still being made (it can take 20 s)
     private static final java.util.concurrent.atomic.AtomicInteger cancels = new java.util.concurrent.atomic.AtomicInteger();
     private static volatile BtTnc connecting;
@@ -271,6 +274,11 @@ abstract class BtTnc {
             kind = "classic serial";
         }
 
+        @Override
+        BluetoothDevice device() {
+            return dev;
+        }
+
         String connect() {
             try {
                 adapter.cancelDiscovery();
@@ -364,6 +372,11 @@ abstract class BtTnc {
             super(l);
             ctx = c.getApplicationContext();
             dev = d;
+        }
+
+        @Override
+        BluetoothDevice device() {
+            return dev;
         }
 
         String connect() {

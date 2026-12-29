@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0
+- Automatic tuning for the BTECH UV-Pro over Bluetooth. Pick a Winlink gateway or a saved station and
+  PocketPacket offers to put the radio on its frequency. It shows what will change and asks first.
+- Nothing is transmitted until the radio reads back the right frequency. It keeps checking during the
+  session, and stops transmitting if the radio is moved.
+- Your saved channels are never changed: it uses the radio's own "any frequency" mode. The radio goes back
+  how it was a minute after you're done, when the monitor stops, or, if the connection dropped, as soon as
+  you connect again.
+- APRS mode: offers to tune the UV-Pro to your region's APRS frequency, and holds beacons until it's there.
+- A saved station or gateway with no frequency in its note is asked for once.
+- Other radios: PocketPacket shows the frequency to set by hand, as before.
+
 ## 1.10
 - APRS frequency by region: PocketPacket now shows the APRS frequency for where you are (144.390 in North
   America, 144.800 in Europe, 145.175 in Australia and so on) instead of always 144.390. It goes by the

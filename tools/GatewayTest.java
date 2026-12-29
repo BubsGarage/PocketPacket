@@ -128,6 +128,16 @@ public class GatewayTest {
         for (GatewayList.Near x : near) if (x.miles <= 100) close++;
         ok(sum == close && close > 5, "frequencies in use within 100 miles add up: " + GatewayList.frequencies(near, 100));
 
+        // frequencies in the notes of saved stations
+        ok(GatewayList.noteHz("Hilltop 145.050 MHz") == 145050000L && GatewayList.noteHz("145.05") == 145050000L
+                && GatewayList.noteHz("v1.45 at 9.6k, 441.5") == 441500000L && GatewayList.noteHz("44.128.0.1 node") == 0
+                && GatewayList.noteHz("on 145.050.") == 145050000L && GatewayList.noteHz("") == 0 && GatewayList.noteHz("14.105 HF") == 0, "frequency from a note");
+        String mine = "# my list\nN0CALL-5 via DIGI # Hilltop\nN0CALL-5\nW1AW-10 # 145.050 home\n";
+        List<TermSession.Target> ml = TermSession.parseStations(mine);
+        String s1 = GatewayList.withFrequency(mine, ml.get(0), 145070000L), s2 = GatewayList.withFrequency(mine, ml.get(1), 145070000L);
+        ok(s1.equals("# my list\nN0CALL-5 via DIGI # 145.070 MHz Hilltop\nN0CALL-5\nW1AW-10 # 145.050 home\n"), "adds it to a note, other lines untouched");
+        ok(s2.equals("# my list\nN0CALL-5 via DIGI # Hilltop\nN0CALL-5 # 145.070 MHz\nW1AW-10 # 145.050 home\n"), "adds a note where there was none");
+
         System.out.println(fails == 0 ? "GatewayTest: all passed" : "GatewayTest: " + fails + " FAILED");
         if (fails > 0) System.exit(1);
     }

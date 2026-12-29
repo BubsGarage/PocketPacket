@@ -193,6 +193,21 @@ final class HelpText {
             "! If the radio jumps to the APRS frequency when you transmit, its Digital Mode or location sharing is on.",
             "- To use the BTECH app again, turn KISS TNC off and reopen the app.",
             "",
+            "# AUTOMATIC TUNING (UV-PRO)",
+            "- Pick a Winlink gateway or a saved station and PocketPacket offers to put the UV-Pro on its "
+                    + "frequency. In APRS mode it offers your region's APRS frequency. It shows what will change and "
+                    + "does nothing until you say yes.",
+            "- Nothing is transmitted until the radio reads back the right frequency. PocketPacket keeps checking, "
+                    + "and stops transmitting if the radio is moved.",
+            "- Your saved channels are never changed. It uses the radio's own any-frequency mode (what holding * "
+                    + "on the radio does), and turns dual watch and scan off while it's in use.",
+            "- The radio goes back how it was a minute after you're done, or when the monitor stops. A line on the "
+                    + "main screen shows it. Tap that line to put it back right away.",
+            "- If the connection drops, the radio stays where it is until you connect again. PocketPacket then puts "
+                    + "it back before anything else.",
+            "- The frequency comes from the station's note, like # 145.050. If there isn't one, you're asked once.",
+            "- A connect typed in the terminal and saved routes don't tune the radio.",
+            "",
             "> Got it working with your radio? Tell us which one at github.com/BubsGarage, so it can go on the list.",
     };
 
@@ -219,7 +234,7 @@ final class HelpText {
             "- Only gateways PocketPacket can call are listed: 1200 baud packet, on VHF or UHF, open to "
                     + "everyone. VARA, ARDOP, Pactor and 9600 baud gateways are left out.",
             "- Tap one to save it to your gateways or to connect. PocketPacket shows the frequency and "
-                    + "waits until you say the radio is set.",
+                    + "waits until you say the radio is set. A UV-Pro on Bluetooth can be tuned for you.",
             "- It works with no internet. The list's date is at the top; Update the list gets the newest "
                     + "published one when you're online. New ones come out every few months.",
             "- Distances are to the middle of the gateway's grid square, so they can be off by about 3 miles.",
@@ -288,7 +303,7 @@ final class HelpText {
             "- PocketPacket goes by the country of the mobile network your phone is on, or your position when "
                     + "there's no network. If you travel somewhere with a different APRS frequency, it tells you.",
             "- To pick one yourself, open APRS 1 and tap APRS frequency.",
-            "- It doesn't retune the radio. Do that by hand.",
+            "- A BTECH UV-Pro on Bluetooth can be tuned for you. Set any other radio by hand.",
             "@aprsfreq|APRS frequency",
             "",
             "# BEACONS",
@@ -319,8 +334,8 @@ final class HelpText {
             "",
             "# PACKET AND APRS",
             "The terminal still works in APRS mode, but APRS and your node are on "
-                    + "different frequencies, so you'll want packet mode for the terminal. Switching modes doesn't "
-                    + "retune the radio. Do that by hand.",
+                    + "different frequencies, so you'll want packet mode for the terminal. Switching modes only "
+                    + "tunes a UV-Pro on Bluetooth. Set any other radio by hand.",
             "",
             "@help:radio|Radio & DigiRig setup",
             "@check|System check",
@@ -439,6 +454,8 @@ final class HelpText {
             "- Winlink gateway list published by Pat (Martin Hebnes Pedersen LA5NTA, MIT licence). The "
                     + "data comes from the Winlink system",
             "- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake",
+            "- UV-Pro tuning written with the help of what benlink (Kyle Husmann) and HTCommander (Ylian "
+                    + "Saint-Hilaire) document about the radio",
             "- DejaVu Sans Mono font (Bitstream Vera license)",
             "- Look and colour themes from Go Bag Command and APRS2TAK",
             "Not affiliated with the Winlink Development Team.",

@@ -16,6 +16,17 @@ PocketPacket includes work from these projects. Their licenses are kept in `docs
 - Copyright (c) 2020 Martin Hebnes Pedersen (LA5NTA). MIT License.
 - https://github.com/la5nta/pat. License: `docs/pat-LICENSE.txt`.
 
+## benlink and HTCommander (reference only)
+- Used for: automatic tuning of the BTECH UV-Pro. `core/RadioTuner.java` and `RadioControl.java` were
+  written from what these projects document. No code from either is included.
+- benlink by Kyle Husmann (https://github.com/khusmann/benlink), Apache-2.0: the radio's Bluetooth
+  protocol and settings layout.
+- HTCommander by Ylian Saint-Hilaire (https://github.com/Ylianst/HTCommander), Apache-2.0: the radio's
+  free-frequency slot and its band list.
+
+## PocketRepeater
+- `core/RadioTuner.java` and `RadioControl.java` are adapted from PocketRepeater, also by Bub's Garage (MIT).
+
 ## lzhuf.c
 - Used for: LZHUF compression (via wl2k-go's port, from JNOS 2).
 - LZSS by Haruhiko Okumura, adaptive Huffman coding by Haruyasu Yoshizaki, edited by Kenji
