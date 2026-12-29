@@ -68,8 +68,7 @@ public final class GatewayList {
         }
 
         public String band() {
-            int b = bandOf(hz);
-            return b < 0 ? "" : BAND_NAMES[b];
+            return bandName(hz);
         }
 
         public boolean allDay() {
@@ -100,7 +99,12 @@ public final class GatewayList {
 
     // ================================================================ what PocketPacket can connect to
 
-    private static int bandOf(long hz) {
+    static String bandName(long hz) {
+        int b = bandOf(hz);
+        return b < 0 ? "" : BAND_NAMES[b];
+    }
+
+    static int bandOf(long hz) {
         for (int i = 0; i < BANDS.length; i++) {
             if (hz >= BANDS[i][0] * 1_000_000L && hz <= BANDS[i][1] * 1_000_000L) return i;
         }
@@ -217,7 +221,7 @@ public final class GatewayList {
         }
     }
 
-    private static byte[] readAll(InputStream in, int max) throws IOException {
+    static byte[] readAll(InputStream in, int max) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n;
@@ -326,11 +330,15 @@ public final class GatewayList {
 
     /** True if this gateway on this frequency is already in the saved gateways. */
     public static boolean isSaved(List<TermSession.Target> saved, Gateway g) {
+        return isSaved(saved, g.call, g.hz);
+    }
+
+    static boolean isSaved(List<TermSession.Target> saved, String call, long hz) {
         for (TermSession.Target t : saved) {
-            if (!t.call.equalsIgnoreCase(g.call)) continue;
+            if (!t.call.equalsIgnoreCase(call)) continue;
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<![\\d.])\\d{2,3}\\.\\d{1,6}(?!\\d)").matcher(t.note);
             while (m.find()) {
-                if (Math.round(Double.parseDouble(m.group()) * 1_000_000) == g.hz) return true;
+                if (Math.round(Double.parseDouble(m.group()) * 1_000_000) == hz) return true;
             }
         }
         return false;

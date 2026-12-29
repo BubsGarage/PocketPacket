@@ -16,6 +16,15 @@ PocketPacket includes work from these projects. Their licenses are kept in `docs
 - Copyright (c) 2020 Martin Hebnes Pedersen (LA5NTA). MIT License.
 - https://github.com/la5nta/pat. License: `docs/pat-LICENSE.txt`.
 
+## Nationwide Amateur Radio Packet Directory
+- Used for: the packet node list. `app/src/main/assets/nodes.txt` is a cut-down copy (call signs, aliases,
+  frequencies, grid squares and dates only) made by `tools/MakeNodes.java`, and "Update the list" downloads the
+  newest copy from this repository.
+- Conceived, created and compiled by Prof. Chris Lance, WW2BSA. Format copyright 2018-2026 Chris Lance.
+- **The list is not covered by PocketPacket's MIT licence**: ask WW2BSA before using it
+  in anything else.
+- http://www.ww2bsa.org
+
 ## lzhuf.c
 - Used for: LZHUF compression (via wl2k-go's port, from JNOS 2).
 - LZSS by Haruhiko Okumura, adaptive Huffman coding by Haruyasu Yoshizaki, edited by Kenji

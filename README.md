@@ -25,6 +25,10 @@ A **Hamer Radio Labs** project, from Bub's Garage.
 - **Gateway finder**: Winlink packet gateways near you, by GPS or grid square, with frequency, distance,
   direction and last report. Filter by frequency to see one channel. The list is in the app, so it works with no internet; update it when you're
   online.
+- **Node finder**: packet nodes, BBSes and mailboxes near you, by GPS or grid square, with frequency, distance
+  and direction. Save one or connect to it. The list is in the app, so it works with no internet.
+- **Weather by APRS message**: ask WXBOT, WXYO or WXNOW for a forecast or nearby readings over the radio. Needs an
+  APRS igate in range that passes replies back to RF.
 - **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
   labels. Tap one to connect. HEARD or `/j` in the terminal.
 - **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
@@ -119,7 +123,8 @@ Signed release builds: see [RELEASING.md](RELEASING.md).
 
 ## Tests
 
-The radio and protocol code (`core/`) is plain Java and is tested without a phone:
+The radio and protocol code (`core/`) is plain Java and is tested without a phone. `tools/test.sh` runs
+everything; or one at a time:
 
 ```
 javac -d build app/src/main/java/com/bubsgarage/pocketpacket/core/*.java tools/*.java
@@ -135,6 +140,8 @@ java -cp build HeardTest       # stations heard: direct/via, node/RMS/digi label
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 java -cp build GatewayTest     # gateway finder: which gateways are kept, distances, the list in the app
+java -cp build NodeTest        # node finder: reading the directory, no contact details, distances, the list in the app
+java -cp build WxTest          # weather by APRS message: the text sent, and its replies
 java -cp build AprsFreqTest    # the APRS frequency in each part of the world
 java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
@@ -155,6 +162,8 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
 | `core/AprsRegions.java` | The APRS frequency by country or position |
 | `core/GatewayList.java`, `tools/MakeGateways.java` | The Winlink gateway list: filter, distances, update; and the tool that makes the copy in the app |
+| `core/NodeList.java`, `tools/MakeNodes.java` | The packet node list, and the tool that makes the copy in the app |
+| `core/WxRequest.java` | Weather by APRS message: the services and what to send them |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
 | `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |
 | `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
@@ -178,6 +187,11 @@ logos are not covered by the licence; see LICENSE.
   the library behind Pat, by Martin Hebnes Pedersen LA5NTA (MIT).
 - Winlink gateway list published by [Pat](https://github.com/la5nta/pat), by Martin Hebnes Pedersen
   LA5NTA (MIT). The data comes from the Winlink system.
+- Packet node list: the Nationwide Amateur Radio Packet Directory, compiled by Prof. Chris Lance WW2BSA
+  ([ww2bsa.org](http://www.ww2bsa.org)). `nodes.txt` is **not** covered by the MIT licence.
+- Weather services PocketPacket can send messages to: [WXBOT](https://sites.google.com/site/ki6wjp/wxbot) by Martin
+  Nile KI6WJP, [WXYO](http://www.aprs.ro/doc/WxYo.php) by Florin YO8SDE, and
+  [WXNOW](https://www.aprslive.com/wxnow) by the APRSD project.
 - lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake.
 - DejaVu Sans Mono font.
 

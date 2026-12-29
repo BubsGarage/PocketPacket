@@ -49,10 +49,12 @@ import com.bubsgarage.pocketpacket.core.Ax25Frame;
 import com.bubsgarage.pocketpacket.core.GatewayList;
 import com.bubsgarage.pocketpacket.core.HeardList;
 import com.bubsgarage.pocketpacket.core.Lzhuf;
+import com.bubsgarage.pocketpacket.core.NodeList;
 import com.bubsgarage.pocketpacket.core.WlMailbox;
 import com.bubsgarage.pocketpacket.core.WlMessage;
 import com.bubsgarage.pocketpacket.core.Ax25Link;
 import com.bubsgarage.pocketpacket.core.TermSession;
+import com.bubsgarage.pocketpacket.core.WxRequest;
 
 import java.io.File;
 import java.io.IOException;
@@ -292,7 +294,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     @Override
     public void onAprs() {
         if (booting) return;
-        if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg")) {
+        if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx")) {
             render(false);
         } else if (screen.startsWith("chat:")) {
             boolean atBottom = isAtBottom();
@@ -332,7 +334,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     render(false);
                     if (atBottom) scrollToBottom();
                 }
-                else if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg")) {
+                else if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx")) {
                     render(false);
                 }
                 else if (screen.equals("heard") || screen.startsWith("heardst:")) {
@@ -496,6 +498,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("gwfind")) buildGwFind(rows, imgs);
         else if (screen.equals("gwfreq")) buildGwFreq(rows, imgs);
         else if (screen.startsWith("gw:")) buildGwDetail(rows, imgs, screen.substring(3));
+        else if (screen.equals("ndfind")) buildNodeFind(rows, imgs);
+        else if (screen.equals("ndfreq")) buildNodeFreq(rows, imgs);
+        else if (screen.startsWith("nd:")) buildNodeDetail(rows, imgs, screen.substring(3));
         else if (screen.equals("heard")) buildHeard(rows, imgs);
         else if (screen.startsWith("heardst:")) buildHeardStation(rows, imgs, screen.substring(8));
         else if (screen.equals("routes")) buildRoutes(rows, imgs);
@@ -505,6 +510,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("aprs")) buildAprs(rows, imgs);
         else if (screen.startsWith("aprsst:")) buildAprsStation(rows, imgs, screen.substring(7));
         else if (screen.equals("aprsmsg")) buildAprsMessages(rows, imgs);
+        else if (screen.equals("wx")) buildWeather(rows, imgs);
         else if (screen.startsWith("chat:")) buildChat(rows, imgs, screen.substring(5));
         else if (screen.equals("aprsfreq")) buildAprsFreq(rows, imgs);
         else if (screen.equals("aprssym")) buildSymbols(rows, imgs);
@@ -1666,6 +1672,21 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         frame(rows, c);
     }
 
+    /** Opens the terminal and connects from there. */
+    private void connectInTerminal(TermSession.Target t) {
+        while (!stack.isEmpty() && !screen.equals("term")) screen = stack.pop();
+        if (!screen.equals("term")) {
+            stack.clear();
+            stack.push("main");
+            screen = "term";
+        }
+        render(true);
+        scrollToBottom();
+        if (!PacketMonitor.get().link().isIdle()) session().add("Already connected - /d first", TermSession.Kind.ERR);
+        else doConnect(t);
+        render(false);
+    }
+
     private void doConnect(TermSession.Target t) {
         PacketMonitor m = PacketMonitor.get();
         applyRadioSettings();
@@ -2584,7 +2605,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         public void onLocationChanged(android.location.Location l) {
             stopLocating();
             keepPosition(l);
-            if (screen.equals("gwfind")) render(false);
+            if (screen.equals("gwfind") || screen.equals("ndfind") || screen.equals("wx")) render(false);
         }
 
         @Override
@@ -2765,15 +2786,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         String grid = prefs.getString(KEY_FGRID, "");
         double[] at = grid.isEmpty() ? lastPosition() : GatewayList.gridCenter(grid);
 
-        String from;
-        if (!grid.isEmpty()) from = "grid " + grid;
-        else if (at == null) from = findLm != null ? "looking for GPS ..." : "no position yet";
-        else {
-            long old = System.currentTimeMillis() - (long) at[2];
-            from = "GPS " + Aprs.maidenhead(at[0], at[1]).toUpperCase(Locale.US)
-                    + (findLm != null ? ", updating ..." : old > FIND_FRESH ? ", " + shortAge(old) + " ago" : "");
-        }
-        kv(c, "FROM", from, at == null ? ALERT : HOT);
+        kv(c, "FROM", grid.isEmpty() ? gpsText(at) : "grid " + grid, at == null ? ALERT : HOT);
         final long only = prefs.getLong(KEY_FFREQ, 0);
         kv(c, "SHOWING", only > 0 ? "only " + GatewayList.mhz(only) + " MHz" : "all frequencies", only > 0 ? ALERT : SEC0);
         if (list != null) kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", SEC0);
@@ -2839,6 +2852,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         frame(rows, c);
     }
 
+    /** The last GPS position in words: "GPS DM13JC, 25 min ago". */
+    private String gpsText(double[] at) {
+        if (at == null) return findLm != null ? "looking for GPS ..." : "no position yet";
+        long old = System.currentTimeMillis() - (long) at[2];
+        return "GPS " + Aprs.maidenhead(at[0], at[1]).toUpperCase(Locale.US)
+                + (findLm != null ? ", updating ..." : old > FIND_FRESH ? ", " + shortAge(old) + " ago" : "");
+    }
+
     /** Every gateway sorted from this spot, worked out once for each position and list. */
     private List<GatewayList.Near> nearFrom(GatewayList list, double[] at) {
         String key = at[0] + "," + at[1];
@@ -2863,7 +2884,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         c.add(new TermView.Row().noPress());
         final long only = prefs.getLong(KEY_FFREQ, 0);
         c.add(button("All frequencies", only > 0 ? SEC0 : HOT, () -> filterFrequency(0)));
-        c.add(button("Type a frequency", SEC0, this::typeFrequency));
+        c.add(button("Type a frequency", SEC0, () -> typeFrequency(only, this::filterFrequency)));
         c.add(new TermView.Row().noPress());
         GatewayList list = gatewayList();
         String grid = prefs.getString(KEY_FGRID, "");
@@ -2887,8 +2908,11 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         frame(rows, c);
     }
 
-    private void typeFrequency() {
-        long cur = prefs.getLong(KEY_FFREQ, 0);
+    private interface Hz {
+        void set(long hz);
+    }
+
+    private void typeFrequency(long cur, Hz use) {
         textDialog("SHOW ONE FREQUENCY", "In MHz, for example 145.050. Blank shows every frequency.",
                 cur > 0 ? GatewayList.mhz(cur) : "", false, false, v -> {
                     long hz = v.isEmpty() ? 0 : GatewayList.parseMhz(v);
@@ -2896,7 +2920,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                         showMessage("Type a VHF or UHF packet frequency in MHz, like 145.050", ALERT);
                         return false;
                     }
-                    filterFrequency(hz);
+                    use.set(hz);
                     return true;
                 });
     }
@@ -2911,6 +2935,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     }
                     stopLocating();
                     gwShow = FIND_PAGE;
+                    ndShow = FIND_PAGE;
                     prefs.edit().putString(KEY_FGRID, v).apply();
                     if (v.isEmpty()) locate();
                     render(true);
@@ -2983,6 +3008,285 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             prefs.edit().putString(KEY_WGATE, g.call).apply();
             winlinkRadio();
         });
+    }
+
+    // ---------------------------------------------------------------- finding a packet node
+
+    static final String KEY_NDFREQ = "nodeFreq";     // only show nodes on this frequency, in Hz; 0 = all
+    private static final String ND_FILE = "nodes.txt";
+    private NodeList ndList = null;
+    private List<NodeList.Near> ndNear = null;       // sorted from ndNearAt
+    private String ndNearAt = "";
+    private int ndShow = FIND_PAGE;
+    private boolean ndUpdating = false;
+
+    /** The list to search: the downloaded one, or the one in the app if that was made later (after an app update). */
+    private NodeList nodeList() {
+        if (ndList != null) return ndList;
+        NodeList built = null, got = null;
+        try (java.io.InputStream in = getAssets().open(ND_FILE)) {
+            built = NodeList.parse(streamText(in));
+        } catch (IOException e) {
+            android.util.Log.w("PocketPacket", "node list in the app", e);
+        }
+        File f = new File(getFilesDir(), ND_FILE);
+        if (f.exists()) {
+            try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                got = NodeList.parse(streamText(in));
+            } catch (IOException e) {
+                android.util.Log.w("PocketPacket", "downloaded node list", e);
+            }
+        }
+        ndList = got != null && (built == null || got.madeSec > built.madeSec) ? got : built;
+        return ndList;
+    }
+
+    private void updateNodes() {
+        if (ndUpdating) return;
+        final NodeList cur = nodeList();
+        ndUpdating = true;
+        showMessage("Getting the newest list ...", HOT);
+        render(false);
+        final String ua = "PocketPacket/" + versionName() + " (Android)";
+        final File dest = new File(getFilesDir(), ND_FILE);
+        new Thread(() -> {
+            NodeList l = null;
+            String err = null;
+            boolean newer = false;
+            try {
+                l = NodeList.download(ua);
+                newer = cur == null || l.madeSec > cur.madeSec;
+                if (newer) {
+                    File part = new File(dest.getPath() + ".part");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(part)) {
+                        out.write(l.save().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    if (!part.renameTo(dest)) throw new IOException("couldn't save the list");
+                }
+            } catch (java.net.UnknownHostException e) {
+                err = "no internet";
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final NodeList list = l;
+            final String error = err;
+            final boolean isNewer = newer;
+            runOnUiThread(() -> {
+                ndUpdating = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (error != null) {
+                    showMessage("List not updated: " + error + (cur == null ? "" : ". The one you have still works"), ALERT);
+                } else if (isNewer) {
+                    ndList = list;
+                    ndNearAt = "";
+                    showMessage("Node list updated: " + day(list.dateSec), HOT);
+                } else {
+                    showMessage("You already have the newest list (" + day(cur.dateSec) + ")", HOT);
+                }
+                if (!booting) render(false);
+            });
+        }, "node-list").start();
+    }
+
+    private void openNodeFinder() {
+        ndShow = FIND_PAGE;
+        go("ndfind");
+        if (prefs.getString(KEY_FGRID, "").isEmpty()) {
+            double[] p = lastPosition();
+            if (p == null || System.currentTimeMillis() - p[2] > FIND_FRESH) locate();
+        }
+    }
+
+    private void buildNodeFind(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "FIND A NODE", "Nearest first · tap one");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        NodeList list = nodeList();
+        String grid = prefs.getString(KEY_FGRID, "");
+        double[] at = grid.isEmpty() ? lastPosition() : GatewayList.gridCenter(grid);
+        kv(c, "FROM", grid.isEmpty() ? gpsText(at) : "grid " + grid, at == null ? ALERT : HOT);
+        final long only = prefs.getLong(KEY_NDFREQ, 0);
+        kv(c, "SHOWING", only > 0 ? "only " + GatewayList.mhz(only) + " MHz" : "all frequencies", only > 0 ? ALERT : SEC0);
+        if (list != null) kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", SEC0);
+        c.add(new TermView.Row().noPress());
+        c.add(button("Filter by frequency", HOT, () -> go("ndfreq")));
+        if (only > 0) c.add(button("Show all frequencies", SEC0, () -> filterNodes(0)));
+        c.add(button(grid.isEmpty() ? "Refresh my GPS position" : "Use my GPS position", SEC0, () -> {
+            prefs.edit().remove(KEY_FGRID).apply();
+            ndShow = FIND_PAGE;
+            locate();
+            render(false);
+        }));
+        c.add(button("Type a grid square", SEC0, this::editFindGrid));
+        c.add(button(ndUpdating ? "Updating the list ..." : "Update the list (internet)", SEC0, this::updateNodes));
+        c.add(new TermView.Row().noPress());
+
+        if (list == null) {
+            for (String l : wrap("There's no node list on this phone yet. Tap Update the list while you're online.", W)) {
+                c.add(new TermView.Row().add(l, ALERT).noPress());
+            }
+            c.add(new TermView.Row().noPress());
+        } else if (at == null) {
+            for (String l : wrap("Waiting for a position. No GPS? Type your grid square, like DM13 or DM13kd.", W)) {
+                c.add(new TermView.Row().add(l, DIM).noPress());
+            }
+            c.add(new TermView.Row().noPress());
+        } else {
+            List<NodeList.Near> shown = NodeList.onFrequency(nodesFrom(list, at), only);
+            if (shown.isEmpty()) {
+                for (String l : wrap("No node in the list is on " + GatewayList.mhz(only) + " MHz.", W)) {
+                    c.add(new TermView.Row().add(l, ALERT).noPress());
+                }
+            }
+            List<TermSession.Target> saved = stations();
+            int n = Math.min(ndShow, shown.size());
+            for (NodeList.Near x : shown.subList(0, n)) {
+                final NodeList.Node d = x.node;
+                TermView.Row r1 = new TermView.Row().add(pad(d.call, 11), STN, true)
+                        .add(pad(d.mhz(), 10), HOT)
+                        .add(pad(GatewayList.distance(x.miles), 9), SEC0)
+                        .add(pad(Aprs.compass(x.bearing), 3), SUB);
+                String as = d.asOfText();
+                TermView.Row r2 = new TermView.Row().add(pad("  " + d.kind + (as.isEmpty() ? "" : " · " + as), W - 6), DIM, false)
+                        .add(NodeList.isSaved(saved, d) ? "SAVED" : "", HOT);
+                r1.tap = col -> go("nd:" + d.hz + ":" + d.grid + ":" + d.call);
+                r2.tap = r1.tap;
+                r1.pressTok = SEC0;
+                r2.pressTok = SEC0;
+                c.add(r1);
+                c.add(r2);
+            }
+            c.add(new TermView.Row().noPress());
+            if (n < shown.size()) c.add(button("Show more (" + n + " of " + shown.size() + ")", HOT, () -> {
+                ndShow += FIND_PAGE;
+                render(false);
+            }));
+            c.add(new TermView.Row().noPress());
+        }
+        for (String l : wrap("From the Nationwide Amateur Radio Packet Directory by Chris Lance WW2BSA. Works with "
+                + "no internet. The month is when that entry was last updated: older ones may be off the air. Positions aren't exact, and "
+                + "near doesn't always mean reachable. Winlink gateways have their own finder (WINLINK 7).", W)) {
+            c.add(new TermView.Row().add(l, DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    /** Every node sorted from this spot, worked out once for each position and list. */
+    private List<NodeList.Near> nodesFrom(NodeList list, double[] at) {
+        String key = at[0] + "," + at[1];
+        if (ndNear == null || !key.equals(ndNearAt)) {
+            ndNear = list.near(at[0], at[1]);
+            ndNearAt = key;
+        }
+        return ndNear;
+    }
+
+    private void filterNodes(long hz) {
+        prefs.edit().putLong(KEY_NDFREQ, hz).apply();
+        ndShow = FIND_PAGE;
+        if (screen.equals("ndfreq") && !stack.isEmpty()) screen = stack.pop();
+        render(true);
+    }
+
+    /** Pick the frequency to show: the ones in use close by, or type one. */
+    private void buildNodeFreq(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "FILTER BY FREQUENCY", "Tap the one to show");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final long only = prefs.getLong(KEY_NDFREQ, 0);
+        c.add(button("All frequencies", only > 0 ? SEC0 : HOT, () -> filterNodes(0)));
+        c.add(button("Type a frequency", SEC0, () -> typeFrequency(only, this::filterNodes)));
+        c.add(new TermView.Row().noPress());
+        NodeList list = nodeList();
+        String grid = prefs.getString(KEY_FGRID, "");
+        double[] at = grid.isEmpty() ? lastPosition() : GatewayList.gridCenter(grid);
+        if (list != null && at != null) {
+            java.util.Map<Long, Integer> used = NodeList.frequencies(nodesFrom(list, at), FREQ_MILES);
+            c.add(new TermView.Row().add(used.isEmpty() ? "No nodes within " + FREQ_MILES + " miles"
+                    : "In use within " + FREQ_MILES + " miles:", DIM).noPress());
+            for (java.util.Map.Entry<Long, Integer> e : used.entrySet()) {
+                final long hz = e.getKey();
+                boolean on = hz == only;
+                TermView.Row r = new TermView.Row().add(on ? " ► " : "   ", HOT)
+                        .add(pad(GatewayList.mhz(hz) + " MHz", 16), on ? HOT : STN)
+                        .add(e.getValue() + (e.getValue() == 1 ? " node" : " nodes"), SUB, false);
+                r.tap = col -> filterNodes(hz);
+                r.pressTok = SEC0;
+                c.add(r);
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    /** One node: "nd:145050000:DM13JC:N0CALL-7". */
+    private void buildNodeDetail(List<TermView.Row> rows, List<TermView.Img> imgs, String arg) {
+        String[] p = arg.split(":", 3);
+        final String call = p[2];
+        NodeList list = nodeList();
+        final NodeList.Node d = list == null ? null : list.find(call, Long.parseLong(p[0]), p[1]);
+        pageHeader(rows, imgs, call, d == null ? "No longer in the list" : d.kind);
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        if (d != null) {
+            kv(c, "FREQUENCY", d.mhz() + " MHz (" + d.band() + ")", HOT);
+            if (ndNear != null) {
+                for (NodeList.Near x : ndNear) {
+                    if (x.node != d) continue;
+                    kv(c, "DISTANCE", GatewayList.distance(x.miles), SEC0);
+                    kv(c, "DIRECTION", Aprs.compass(x.bearing) + ", " + x.bearing + "°", SEC0);
+                }
+            }
+            kv(c, "GRID", d.grid, SEC0);
+            kv(c, "ENTRY", d.asOfText().isEmpty() ? "no date given" : "as of " + d.asOfText(), SEC0);
+            for (String[] n : d.names) if (n[1].equals("digipeater")) kv(c, "DIGI", n[0] + " (connect to others via it)", SEC0);
+            kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", DIM);
+            c.add(new TermView.Row().noPress());
+            c.add(button("Connect: c " + d.call, HOT, () -> connectNode(d, d.call)));
+            for (final String[] n : d.names) {
+                if (!n[1].equals("digipeater")) c.add(button("Connect: c " + n[0] + (n[1].isEmpty() ? "" : " (" + n[1] + ")"), SEC0, () -> connectNode(d, n[0])));
+            }
+            if (NodeList.isSaved(stations(), d)) {
+                c.add(new TermView.Row().add(" ✓ ", HOT).add("In your saved stations", STN).noPress());
+            } else {
+                c.add(button("Save to my stations", SEC0, () -> saveNode(d)));
+            }
+            c.add(new TermView.Row().noPress());
+            for (String l : wrap((d.call.indexOf('-') < 0 ? "The directory doesn't give an SSID for this call. If it doesn't answer, try "
+                    + (d.names.isEmpty() ? "it with one, like " + d.call + "-1 or -7, in the terminal. " : "one of its other names. ") : "")
+                    + "PocketPacket works at 1200 baud; the directory doesn't always say what speed a frequency uses.", W)) {
+                c.add(new TermView.Row().add(l, DIM, false).noPress());
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void saveNode(NodeList.Node d) {
+        String cur = prefs.getString(KEY_STATIONS, DEFAULT_STATIONS);
+        if (!cur.isEmpty() && !cur.endsWith("\n")) cur += "\n";
+        prefs.edit().putString(KEY_STATIONS, cur + NodeList.savedLine(d) + "\n").apply();
+        render(false);
+        showMessage("Saved " + d.call + " to your stations", HOT);
+    }
+
+    private void connectNode(NodeList.Node d, String name) {
+        final TermSession.Target t = TermSession.parseTarget(name);
+        if (t == null) return;
+        if (aprsMode()) {
+            showMessage("Switch to PACKET mode first (the MODE switch on the main screen)", ALERT);
+            return;
+        }
+        if (!PacketMonitor.get().isRunning()) {
+            showMessage("Start the monitor first (MONITOR 1), then connect", ALERT);
+            return;
+        }
+        if (!PacketMonitor.get().link().isIdle()) {
+            showMessage("Already connected. Disconnect first (/d in the terminal)", ALERT);
+            return;
+        }
+        tuneDialog(d.mhz() + " MHz", name, () -> connectInTerminal(t));
     }
 
     /** Says what to set the radio to, and only goes on when the user says it's done. */
@@ -3839,6 +4143,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String KEY_ARATE = "aprsRate";          // off, smart, or minutes
     static final String KEY_AFIXED = "aprsFixed";        // "lat, lon" or blank for GPS
     static final String KEY_ATAK = "aprsTak";
+    static final String KEY_AMSGID = "aprsMsgId";        // the number the next APRS message gets
     static final String DEFAULT_PATH = "WIDE1-1,WIDE2-1";
     static final String[] RATES = {"smart", "1", "2", "5", "10", "20", "30", "off"};
 
@@ -3887,6 +4192,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         AprsEngine a = PacketMonitor.get().aprs;
         a.enabled = aprsMode();
         a.setCall(aprsCall());
+        // the first time, start somewhere past the numbers older versions used every time (1, 2, 3 ...)
+        int id = prefs.getInt(KEY_AMSGID, 0);
+        a.messenger.startIdAt(id > 0 ? id : 100 + new java.util.Random().nextInt(900));
         String path = prefs.getString(KEY_APATH, DEFAULT_PATH).trim().toUpperCase(Locale.US);
         a.path = path.isEmpty() ? new String[0] : path.split("\\s*,\\s*");
         String sym = aprsSym();
@@ -4482,6 +4790,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         List<TermView.Row> c = new ArrayList<>();
         c.add(new TermView.Row().noPress());
         c.add(button("New message", HOT, this::newAprsMessage));
+        c.add(button("Weather request", SEC0, this::openWeather));
         c.add(new TermView.Row().noPress());
         List<String> convos = a.messenger.conversations();
         if (convos.isEmpty()) c.add(new TermView.Row().add("No messages yet.", DIM).noPress());
@@ -4526,6 +4835,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         List<TermView.Row> c = new ArrayList<>();
         c.add(new TermView.Row().noPress());
         List<AprsMessenger.Msg> ms = a.messenger.messages(other);
+        if (WxRequest.service(other) != null) weatherHint(c, other, ms);
         if (ms.isEmpty()) {
             for (String l : wrap("No messages with " + other + " yet. Type below and press Enter.", W)) {
                 c.add(new TermView.Row().add(l, DIM).noPress());
@@ -4557,18 +4867,9 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         text = text.trim();
         if (text.isEmpty()) return;
         PacketMonitor m = PacketMonitor.get();
-        if (!m.isRunning()) {
-            showMessage("Start the monitor first (MONITOR 1)", ALERT);
-            input.setText(text);
-            return;
-        }
-        if (aprsCall().isEmpty()) {
-            showMessage("Set your APRS call first (APRS 7)", ALERT);
-            input.setText(text);
-            return;
-        }
-        if (!aprsMode()) {
-            showMessage("Switch to APRS mode first (MODE on the main screen)", ALERT);
+        String no = cantSendAprs();
+        if (no != null) {
+            showMessage(no, ALERT);
             input.setText(text);
             return;
         }
@@ -4583,8 +4884,226 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             m.aprs.messenger.send(other, part.trim());
             text = text.substring(part.length()).trim();
         }
+        prefs.edit().putInt(KEY_AMSGID, m.aprs.messenger.nextId()).apply();
         render(false);
         scrollToBottom();
+    }
+
+    /** Why an APRS message can't go out right now, or null. */
+    private String cantSendAprs() {
+        if (!PacketMonitor.get().isRunning()) return "Start the monitor first (MONITOR 1)";
+        if (aprsCall().isEmpty()) return "Set your APRS call first (APRS 7)";
+        if (!aprsMode()) return "Switch to APRS mode first (MODE on the main screen)";
+        return null;
+    }
+
+    // ---------------------------------------------------------------- weather by APRS message
+
+    static final String KEY_WXSVC = "wxService", KEY_WXPLACE = "wxPlace", KEY_WXGRID = "wxGrid", KEY_WXTOWN = "wxTown",
+            KEY_WXZIP = "wxZip", KEY_WXWHEN = "wxWhen", KEY_WXREPORT = "wxReport";
+    private static final int WX_BEACON_S = 30 * 60;      // a beacon older than this may be out of date
+
+    private void openWeather() {
+        go("wx");
+        if (wxPlace(wxService()) == WxRequest.Place.GPS) wxLocate();
+    }
+
+    private WxRequest.Service wxService() {
+        WxRequest.Service s = WxRequest.service(prefs.getString(KEY_WXSVC, ""));
+        return s == null ? WxRequest.Service.WXBOT : s;
+    }
+
+    /** The kind of place picked, if this service takes it; else the first kind it does take. */
+    private WxRequest.Place wxPlace(WxRequest.Service s) {
+        String saved = prefs.getString(KEY_WXPLACE, "");
+        for (WxRequest.Place p : s.places) if (p.name().equals(saved)) return p;
+        return s.places[0];
+    }
+
+    private static String wxKey(WxRequest.Place p) {
+        return p == WxRequest.Place.GRID ? KEY_WXGRID : p == WxRequest.Place.TOWN ? KEY_WXTOWN : KEY_WXZIP;
+    }
+
+    /** {lat, lon, millis}: the fixed position or the beacon's GPS, else the finder's last one. */
+    private double[] wxPosition() {
+        android.location.Location l = here();
+        if (l != null) return new double[]{l.getLatitude(), l.getLongitude(), System.currentTimeMillis()};
+        return lastPosition();
+    }
+
+    private void wxLocate() {
+        double[] p = wxPosition();
+        if (p == null || System.currentTimeMillis() - p[2] > FIND_FRESH) locate();
+    }
+
+    /** What to send as the place, or null if there isn't one yet. */
+    private String wxPlaceText(WxRequest.Place p) {
+        if (p == WxRequest.Place.BEACON) return "";
+        if (p == WxRequest.Place.GPS) {
+            double[] at = wxPosition();
+            return at == null ? null : WxRequest.position(at[0], at[1]);
+        }
+        return WxRequest.cleanPlace(p, prefs.getString(wxKey(p), ""));
+    }
+
+    private void buildWeather(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "WEATHER REQUEST", "By APRS message, as " + (aprsCall().isEmpty() ? "(no APRS call)" : aprsCall()));
+        List<TermView.Row> c = new ArrayList<>();
+        final WxRequest.Service s = wxService();
+        c.add(new TermView.Row().noPress());
+        c.add(new TermView.Row().add("SERVICE", DIM, true).noPress());
+        for (final WxRequest.Service x : WxRequest.Service.values()) {
+            c.add(choice(x == s, x.name(), () -> {
+                prefs.edit().putString(KEY_WXSVC, x.name()).apply();
+                if (wxPlace(x) == WxRequest.Place.GPS) wxLocate();
+                render(false);
+            }));
+            for (String l : wrap(x.about, W - 4)) c.add(new TermView.Row().add("    " + l, DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+
+        final WxRequest.Place place = wxPlace(s);
+        c.add(new TermView.Row().add("PLACE", DIM, true).noPress());
+        for (final WxRequest.Place p : s.places) {
+            String v = p == WxRequest.Place.GPS || p == WxRequest.Place.BEACON ? "" : prefs.getString(wxKey(p), "");
+            c.add(choice(p == place, p.label + (v.isEmpty() ? "" : ": " + v), () -> pickWxPlace(p)));
+        }
+        if (place == WxRequest.Place.GPS) {
+            double[] at = wxPosition();
+            kv(c, "", here() != null ? "Your APRS position" : gpsText(at), at == null ? ALERT : SUB);
+        }
+        c.add(new TermView.Row().noPress());
+
+        final String report = WxRequest.pick(s.reports, prefs.getString(KEY_WXREPORT, ""));
+        final String when = WxRequest.pick(s.whens, prefs.getString(KEY_WXWHEN, ""));
+        if (s.usesWhen(report)) c.add(stepper("WHEN", when, by -> {
+            prefs.edit().putString(KEY_WXWHEN, WxRequest.step(s.whens, when, by)).apply();
+            render(false);
+        }));
+        c.add(stepper("REPORT", report, by -> {
+            prefs.edit().putString(KEY_WXREPORT, WxRequest.step(s.reports, report, by)).apply();
+            render(false);
+        }));
+        c.add(new TermView.Row().noPress());
+
+        if (s.needsBeacon()) {
+            long ago = PacketMonitor.get().aprs.lastBeaconAgo();
+            boolean stale = ago < 0 || ago > WX_BEACON_S;
+            for (String l : wrap(ago < 0 ? "! " + s + " goes by the last position beacon the APRS network heard from you. You haven't sent "
+                    + "one since PocketPacket started, so send one first."
+                    : "! " + s + " goes by the last position beacon the APRS network heard from you. Yours went out " + ago(ago)
+                    + (stale ? ": send a new one first." : "."), W)) {
+                c.add(new TermView.Row().add(l, stale ? ALERT : SUB, false).noPress());
+            }
+            c.add(button("Beacon now", stale ? HOT : SEC0, this::beaconNow));
+            c.add(new TermView.Row().noPress());
+        }
+
+        final String at = wxPlaceText(place);
+        if (at == null) {
+            kv(c, "MESSAGE", place == WxRequest.Place.GPS ? "waiting for your position" : "pick a place first", ALERT);
+        } else {
+            final String text = WxRequest.message(s, at, when, report);
+            c.add(new TermView.Row().add("THIS GOES OUT ON THE AIR", DIM, true).noPress());
+            kv(c, "TO", s.name(), HOT);
+            kv(c, "MESSAGE", text, HOT);
+            c.add(new TermView.Row().noPress());
+            c.add(button("Send it", HOT, () -> sendWeather(s, text)));
+        }
+        if (!PacketMonitor.get().aprs.messenger.messages(s.name()).isEmpty()) {
+            c.add(button("Requests and replies", SEC0, () -> go("chat:" + s.name())));
+        }
+        c.add(new TermView.Row().noPress());
+        for (String l : wrap("Needs an APRS igate in range: it passes your request to the internet, where " + s + " is. The answer has to "
+                + "come back over the air the same way, and in some areas igates don't pass replies back to RF. Then you may see "
+                + "\u2713 delivered or nothing at all, and no forecast. Everything you send can be read by anyone, including the place.", W)) {
+            c.add(new TermView.Row().add(l, DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private TermView.Row choice(boolean on, String name, Runnable action) {
+        TermView.Row r = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0).add(fit(name, W - 4), on ? HOT : STN, on);
+        r.tap = col -> action.run();
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private interface Step {
+        void by(int n);
+    }
+
+    /** "WHEN      \u25c4 tonight \u25ba": the left half goes back, the right half forward. */
+    private TermView.Row stepper(String name, String value, Step step) {
+        String v = "\u25c4 " + value + " \u25ba";
+        final int left = 2 + 10, mid = left + v.length() / 2;      // 2 for the frame around it
+        TermView.Row r = new TermView.Row().add(pad(name, 10), DIM, true).add(v, HOT);
+        r.tap = col -> step.by(col >= left && col < mid ? -1 : 1);
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private void pickWxPlace(WxRequest.Place p) {
+        if (p == WxRequest.Place.GPS || p == WxRequest.Place.BEACON) {
+            prefs.edit().putString(KEY_WXPLACE, p.name()).apply();
+            if (p == WxRequest.Place.GPS) wxLocate();
+            render(false);
+            return;
+        }
+        String info = p == WxRequest.Place.GRID ? "4 or 6 characters, like DM13 or DM13KD."
+                : p == WxRequest.Place.TOWN ? "Town, then a comma and the state's two letters. For example: Boston, MA"
+                : "A 5-digit US ZIP code.";
+        String wrong = p == WxRequest.Place.GRID ? "Grid squares look like DM13 or DM13KD"
+                : p == WxRequest.Place.TOWN ? "Type it like Boston, MA" : "ZIP codes have 5 digits";
+        textDialog(p.label.toUpperCase(Locale.US), info, prefs.getString(wxKey(p), ""), false, p == WxRequest.Place.GRID, v -> {
+            String clean = WxRequest.cleanPlace(p, v);
+            if (clean == null) {
+                showMessage(wrong, ALERT);
+                return false;
+            }
+            prefs.edit().putString(KEY_WXPLACE, p.name()).putString(wxKey(p), clean).apply();
+            render(false);
+            return true;
+        });
+    }
+
+    private void sendWeather(WxRequest.Service s, String text) {
+        String no = cantSendAprs();
+        if (no != null) {
+            showMessage(no, ALERT);
+            return;
+        }
+        if (PacketMonitor.get().aprs.messenger.sending(s.name(), text)) {
+            showMessage("That request is still being sent", ALERT);
+            return;
+        }
+        go("chat:" + s.name());
+        sendAprsMessage(s.name(), text);
+    }
+
+    /** At the top of a weather service's messages: what no answer means. */
+    private void weatherHint(List<TermView.Row> c, String service, List<AprsMessenger.Msg> ms) {
+        AprsMessenger.Msg ask = null;
+        boolean answered = false;
+        for (AprsMessenger.Msg m : ms) {
+            if (m.outgoing) {
+                ask = m;
+                answered = false;
+            } else if (ask != null) answered = true;
+        }
+        c.add(button("New weather request", SEC0, () -> {
+            if (!stack.isEmpty() && stack.peek().equals("wx")) onBackPressed();
+            else openWeather();
+        }));
+        c.add(new TermView.Row().noPress());
+        if (ask == null || answered) return;
+        String t = ask.failed ? "No ack. Either no igate heard you, or igates here don't pass replies back to RF."
+                : ask.rejected ? service + " turned the request down."
+                : ask.acked ? service + " has your request. If no forecast shows up in a few minutes, the reply wasn't passed back to RF here."
+                : "Waiting for " + service + ". It can take a minute or two.";
+        for (String l : wrap(t, W)) c.add(new TermView.Row().add(l, ask.failed || ask.rejected ? ALERT : SUB, false).noPress());
+        c.add(new TermView.Row().noPress());
     }
 
     // ---------------------------------------------------------------- symbol picker
@@ -4661,7 +5180,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             n++;
         }
         c.add(new TermView.Row().noPress());
-        c.add(button("Add a station", HOT, this::addStation));
+        c.add(button("Find nodes near me", HOT, this::openNodeFinder));
+        c.add(button("Add a station", SEC0, this::addStation));
         c.add(button("Edit the list", SEC0, this::editStations));
         c.add(new TermView.Row().noPress());
         for (String l : wrap("One per line:  CALL-SSID  via DIGI,DIGI  # note", W)) {

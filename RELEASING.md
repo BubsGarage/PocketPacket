@@ -28,7 +28,10 @@ keyPassword=the key password
 3. Refresh the gateway list the app carries, then run the tests (see README):
    ```
    java -cp build MakeGateways
+   java -cp build MakeNodes
    ```
+   MakeNodes prints what it kept and left out. Look over `git diff app/src/main/assets/nodes.txt` before
+   committing. Phones get the new node list as soon as it's pushed to `main`, with no app release needed.
 4. Build and check the signed APK:
    ```
    ./gradlew assembleRelease

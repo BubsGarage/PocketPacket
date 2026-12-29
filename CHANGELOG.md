@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0
+- Weather by APRS message: APRS 2, Weather request. Pick WXBOT (US forecasts), WXYO (worldwide) or WXNOW
+  (weather stations nearest you), a place and what you want. PocketPacket shows the exact message and sends it
+  when you tap. The answers show up with the request. Needs an igate in range that passes replies back to RF.
+- Find packet nodes near you: Saved stations, Find nodes near me. Nodes, BBSes and mailboxes, nearest first, by
+  GPS or grid square, with frequency, distance, direction and a frequency filter. Works with no internet. Tap one
+  to save it, or to connect: PocketPacket shows the frequency and waits until you say the radio is set.
+- The node list is the Nationwide Amateur Radio Packet Directory by Chris Lance WW2BSA.
+- Fixed: an APRS message that used the same number as another one within 30 minutes was acked but never shown.
+- Fixed: APRS message numbers started at 1 again each time the app started, so another station could take a new
+  message for a repeat.
+
 ## 2.0.4
 - Automatic UV-Pro tuning is taken out: it didn't work reliably. PocketPacket works like 1.10 again, and a
   UV-Pro is used as a Bluetooth KISS TNC as before.

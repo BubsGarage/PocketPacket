@@ -43,12 +43,15 @@ public final class AprsMessenger {
     /** Seconds between tries: 30, 60, 120, 240, then give up. */
     static final int[] RETRY_S = {30, 60, 120, 240};
     private static final long DUP_MS = 30 * 60 * 1000L;
+    /** Every retry of a message comes within about this long. */
+    private static final long RETRY_MS = 10 * 60 * 1000L;
 
     private final Io io;
     private final Map<String, List<Msg>> convos = new LinkedHashMap<>();
     private final Map<String, Long> seen = new LinkedHashMap<>();
     private String myCall = "";
     private int nextId = 1;
+    private boolean sentAny = false;
 
     public AprsMessenger(Io io) {
         this.io = io;
@@ -58,11 +61,33 @@ public final class AprsMessenger {
         myCall = call == null ? "" : call.toUpperCase(Locale.US);
     }
 
+    /**
+     * Carry on numbering where the last run of the app left off. Starting at 1 every time would make a new
+     * message look like a repeat of an old one to the other station. Only before the first message is sent.
+     */
+    public synchronized void startIdAt(int id) {
+        if (!sentAny && id >= 1 && id <= 99999) nextId = id;
+    }
+
+    /** The number the next message gets; save it, and hand it to startIdAt next time. */
+    public synchronized int nextId() {
+        return nextId;
+    }
+
+    /** True if this same text to this station is still being sent (no ack yet, not given up). */
+    public synchronized boolean sending(String to, String text) {
+        for (Msg m : messages(to.trim())) {
+            if (m.outgoing && !m.acked && !m.failed && !m.rejected && m.text.equals(text)) return true;
+        }
+        return false;
+    }
+
     /** Queue a message; sent right away, then retried until acked. Returns the message. */
     public synchronized Msg send(String to, String text) {
         String other = to.trim().toUpperCase(Locale.US);
         String id = String.valueOf(nextId);
         nextId = nextId >= 99999 ? 1 : nextId + 1;
+        sentAny = true;
         Msg m = new Msg(true, other, text, id, io.now());
         convo(other).add(m);
         transmit(m);
@@ -122,10 +147,11 @@ public final class AprsMessenger {
                 case MESSAGE: {
                     forUs = true;
                     if (!r.msgId.isEmpty()) io.send(Aprs.ackInfo(from, r.msgId));   // ack every copy
-                    String key = from + "|" + (r.msgId.isEmpty() ? r.text : r.msgId);
+                    // Number and text together: automatic stations use the same numbers again for new answers
+                    String key = from + "|" + r.msgId + "|" + r.text;
                     Long t = seen.get(key);
                     long now = io.now();
-                    if (t != null && now - t < DUP_MS) break;                       // a repeat
+                    if (t != null && now - t < DUP_MS && !askedAgain(from, t, now)) break;   // a repeat
                     seen.put(key, now);
                     if (seen.size() > 500) seen.remove(seen.keySet().iterator().next());
                     Msg m = new Msg(false, from, r.text, r.msgId, now);
@@ -140,6 +166,13 @@ public final class AprsMessenger {
         }
         if (changed) io.changed();
         return forUs;
+    }
+
+    /** The same words can be a new answer: we wrote to them since, and it's too late for a retry. */
+    private boolean askedAgain(String from, long seenAt, long now) {
+        if (now - seenAt < RETRY_MS) return false;
+        for (Msg m : convo(from)) if (m.outgoing && m.time > seenAt) return true;
+        return false;
     }
 
     private List<Msg> convo(String other) {

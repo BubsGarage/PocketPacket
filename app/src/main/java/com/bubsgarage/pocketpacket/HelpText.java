@@ -115,6 +115,17 @@ final class HelpText {
             "- Connected: BYE (sends B), ?, /EX, ▲ ▼ (earlier lines), MSG, ABC (autocorrect on/off), DISC",
             "- While a route or message runs: STOP",
             "",
+            "# FINDING A NODE",
+            "- /s (or STATIONS), then Find nodes near me: packet nodes, BBSes and mailboxes, nearest first, from the "
+                    + "phone's GPS or a grid square you type, with frequency, distance and direction.",
+            "- Filter by frequency works like the gateway finder's: tap one in use within 100 miles, or type your own.",
+            "- Tap a node to connect or to save it to your stations. PocketPacket shows the frequency and waits "
+                    + "until you say the radio is set.",
+            "- It works with no internet. The list's date is at the top; Update the list gets the newest one when you're online.",
+            "- Each entry shows the month it was last updated. Old ones may be off the air, and positions aren't exact.",
+            "- The list is the Nationwide Amateur Radio Packet Directory by Chris Lance WW2BSA. Corrections and new "
+                    + "stations go to him: www.ww2bsa.org.",
+            "",
             "# STATIONS HEARD",
             "- HEARD (or /j) lists the stations heard on the channel: call, what it is (node, BBS, RMS, digi), "
                     + "heard direct or via a digi, how long ago, and how many frames.",
@@ -309,6 +320,17 @@ final class HelpText {
             "> To text a phone or email from APRS, gateways like SMSGTE and EMAIL-2 work if an iGate "
                     + "hears you. Look up their rules first.",
             "",
+            "# WEATHER BY MESSAGE",
+            "APRS 2, Weather request asks an automatic station on the internet for the weather. No internet on the "
+                    + "phone needed, but an igate has to hear you.",
+            "- WXBOT: US forecasts, for your position, a grid square, a town or a ZIP code.",
+            "- WXYO: worldwide forecasts for the next 36 hours, for your position or a grid square.",
+            "- WXNOW: readings from the weather stations nearest you. It goes by your last position beacon, so beacon first.",
+            "- The page shows the exact message. Nothing goes out until you tap Send it.",
+            "- The request and the answers are together in that service's messages.",
+            "! In some areas igates don't pass replies back to RF. Then you won't get a forecast even if your request arrived.",
+            "> These are run by volunteers, some on small home computers. Ask when you need it, not over and over.",
+            "",
             "# APRS2TAK AND ATAK",
             "PocketPacket shares every position it hears the same way APRSdroid does. In APRS2TAK 1.3 "
                     + "or later, set Source to PocketPacket (or Both). APRS stations then show up in "
@@ -438,6 +460,10 @@ final class HelpText {
                     + "(Martin Hebnes Pedersen LA5NTA, MIT licence)",
             "- Winlink gateway list published by Pat (Martin Hebnes Pedersen LA5NTA, MIT licence). The "
                     + "data comes from the Winlink system",
+            "- Packet node list: Nationwide Amateur Radio Packet Directory, compiled by Prof. Chris Lance WW2BSA "
+                    + "(www.ww2bsa.org)",
+            "- Weather services: WXBOT by Martin Nile KI6WJP, WXYO by Florin YO8SDE, and WXNOW by the APRSD project. "
+                    + "PocketPacket only sends them messages",
             "- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake",
             "- DejaVu Sans Mono font (Bitstream Vera license)",
             "- Look and colour themes from Go Bag Command and APRS2TAK",

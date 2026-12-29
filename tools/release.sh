@@ -12,6 +12,7 @@ VER=$(grep -oP "versionName '\K[^']+" app/build.gradle)
 TAG="v$VER"
 NOTES=$(awk -v v="## $VER" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md)
 
+[ -s app/src/main/assets/nodes.txt ] || { echo "No node list - run: java -cp build MakeNodes"; exit 1; }
 [ -n "$NOTES" ] || { echo "No '## $VER' section in CHANGELOG.md"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "Uncommitted changes - commit them first"; git status --short; exit 1; }
 if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG already exists"; exit 1; fi
