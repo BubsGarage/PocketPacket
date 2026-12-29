@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.4
+- Automatic UV-Pro tuning is taken out: it didn't work reliably. PocketPacket works like 1.10 again, and a
+  UV-Pro is used as a Bluetooth KISS TNC as before.
+- The gateway finder, its frequency filter and the APRS frequency by region stay. Before a gateway call,
+  PocketPacket shows the frequency and waits until you say the radio is set.
+
 ## 2.0.3
 - UV-Pro: packet and tuning now share one Bluetooth LE connection when the radio allows it. Packet no longer has
   to stop for tuning, and PocketPacket notices if the radio is moved or takes a packet without transmitting it.

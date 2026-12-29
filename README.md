@@ -29,9 +29,6 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   labels. Tap one to connect. HEARD or `/j` in the terminal.
 - **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
   including the BTECH UV-PRO.
-- **Automatic tuning (BTECH UV-PRO)**: pick a gateway or saved station, or switch to APRS, and PocketPacket
-  offers to put the radio on the right frequency over Bluetooth. It asks first, checks before anything is
-  transmitted, uses a saved channel (or adds one in an empty spot, never over one you have), and puts the radio back when you're done.
 - Runs in the background with the screen off. 14 colour themes, built-in help and a system check.
 
 ## What you need
@@ -61,12 +58,6 @@ as a DigiRig: squelch 0, VOX off.
 3. Turn off the radio's own location sharing, and keep the packet frequency on the main channel.
    Otherwise the radio may transmit on the APRS frequency.
 4. In PocketPacket: **RADIO 8** → Bluetooth TNC, **RADIO 9** → pick the radio.
-
-PocketPacket can then tune the UV-PRO for you: see **Automatic tuning** in the app's Bluetooth help.
-Packet and tuning share one Bluetooth LE connection when the radio allows it; if not, packet stops for a few
-seconds while the frequency is set.
-It turns dual watch and scan off while it's using the radio. If the connection drops, the radio stays on
-that frequency until you connect again, and then goes back how it was.
 
 ### Using a BTECH cable instead of a DigiRig
 
@@ -145,7 +136,6 @@ java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, 
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 java -cp build GatewayTest     # gateway finder: which gateways are kept, distances, the list in the app
 java -cp build AprsFreqTest    # the APRS frequency in each part of the world
-java -cp build TunerTest       # UV-Pro tuning and putting it back, against a pretend radio that drops out
 java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
 
@@ -167,7 +157,6 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/GatewayList.java`, `tools/MakeGateways.java` | The Winlink gateway list: filter, distances, update; and the tool that makes the copy in the app |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
 | `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |
-| `core/RadioTuner.java`, `RadioControl.java`, `RadioTune.java` | UV-Pro tuning: the rules, the Bluetooth control link, and when to tune, hold back and put back |
 | `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
 | `AprsEngine.java`, `WinlinkEngine.java` | GPS beacons and APRS2TAK sharing; Winlink over radio or internet |
 | `MainActivity.java`, `HelpText.java` | All screens and help pages, drawn on the HRL character grid |
@@ -189,8 +178,6 @@ logos are not covered by the licence; see LICENSE.
   the library behind Pat, by Martin Hebnes Pedersen LA5NTA (MIT).
 - Winlink gateway list published by [Pat](https://github.com/la5nta/pat), by Martin Hebnes Pedersen
   LA5NTA (MIT). The data comes from the Winlink system.
-- UV-Pro tuning written from the protocol documented by [benlink](https://github.com/khusmann/benlink) (Kyle
-  Husmann) and [HTCommander](https://github.com/Ylianst/HTCommander) (Ylian Saint-Hilaire).
 - lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake.
 - DejaVu Sans Mono font.
 

@@ -324,36 +324,15 @@ public final class GatewayList {
         return g.call + " # " + g.mhz() + " MHz " + g.grid;
     }
 
-    private static final java.util.regex.Pattern MHZ = java.util.regex.Pattern.compile("(?<![\\d.])\\d{2,3}\\.\\d{1,6}(?!\\d|\\.\\d)");
-
-    /** The first VHF/UHF packet frequency in a note ("Hilltop 145.050 MHz"), in Hz, or 0. */
-    public static long noteHz(String note) {
-        java.util.regex.Matcher m = MHZ.matcher(note);
-        while (m.find()) {
-            long hz = parseMhz(m.group());
-            if (hz > 0) return hz;
-        }
-        return 0;
-    }
-
-    /** The saved list with this frequency put in the note of the first line that is this station. */
-    public static String withFrequency(String list, TermSession.Target t, long hz) {
-        String[] lines = list.split("\n", -1);
-        for (int i = 0; i < lines.length; i++) {
-            if (lines[i].trim().isEmpty() || lines[i].trim().startsWith("#")) continue;
-            TermSession.Target x = TermSession.parseTarget(lines[i]);
-            if (x == null || !x.describe().equals(t.describe()) || !x.note.equals(t.note)) continue;
-            int hash = lines[i].indexOf('#');
-            String call = (hash < 0 ? lines[i] : lines[i].substring(0, hash)).trim();
-            lines[i] = call + " # " + mhz(hz) + " MHz" + (x.note.isEmpty() ? "" : " " + x.note);
-            break;
-        }
-        return String.join("\n", lines);
-    }
-
     /** True if this gateway on this frequency is already in the saved gateways. */
     public static boolean isSaved(List<TermSession.Target> saved, Gateway g) {
-        for (TermSession.Target t : saved) if (t.call.equalsIgnoreCase(g.call) && noteHz(t.note) == g.hz) return true;
+        for (TermSession.Target t : saved) {
+            if (!t.call.equalsIgnoreCase(g.call)) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<![\\d.])\\d{2,3}\\.\\d{1,6}(?!\\d)").matcher(t.note);
+            while (m.find()) {
+                if (Math.round(Double.parseDouble(m.group()) * 1_000_000) == g.hz) return true;
+            }
+        }
         return false;
     }
 }

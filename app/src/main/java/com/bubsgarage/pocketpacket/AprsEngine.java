@@ -45,8 +45,6 @@ public final class AprsEngine {
         boolean running();
         void changed();
         void notice(String text, boolean bad);
-        /** Why nothing may be transmitted right now (the radio is being tuned...), or null. */
-        String held();
     }
 
     // settings (set from the activity)
@@ -121,7 +119,7 @@ public final class AprsEngine {
 
     /** Called about every 50 ms from the radio thread. */
     void tick() {
-        if (!enabled || radio.held() != null) return;       // whatever is due goes out once the frequency is right
+        if (!enabled) return;
         messenger.tick();
         if ("off".equals(rate) || call.isEmpty()) return;
         Location l = position();
@@ -150,8 +148,6 @@ public final class AprsEngine {
     String beacon(boolean manual) {
         if (call.isEmpty()) return "Set the APRS call first (APRS 7)";
         if (!radio.running()) return "Start the monitor first";
-        String held = radio.held();
-        if (held != null) return held;
         Location l = position();
         if (l == null) return hasFixed() ? "Fixed position isn't valid" : "No GPS fix yet. Go outside or set a fixed position";
         long now = SystemClock.elapsedRealtime();

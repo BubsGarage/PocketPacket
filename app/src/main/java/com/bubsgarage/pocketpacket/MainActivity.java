@@ -49,7 +49,6 @@ import com.bubsgarage.pocketpacket.core.Ax25Frame;
 import com.bubsgarage.pocketpacket.core.GatewayList;
 import com.bubsgarage.pocketpacket.core.HeardList;
 import com.bubsgarage.pocketpacket.core.Lzhuf;
-import com.bubsgarage.pocketpacket.core.RadioTuner;
 import com.bubsgarage.pocketpacket.core.WlMailbox;
 import com.bubsgarage.pocketpacket.core.WlMessage;
 import com.bubsgarage.pocketpacket.core.Ax25Link;
@@ -139,7 +138,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private AtomicBoolean dlCancel = null;
     private boolean installPending = false;     // waiting for "Allow from this source"
 
-    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8, REQ_TUNE = 9;
+    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8;
     private static final int REQ_WL_PHOTO = 6, REQ_WL_FILE = 7;     // picking a Winlink attachment
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
@@ -639,7 +638,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             rows.add(ur);
             rows.add(new TermView.Row());
         }
-        tuneBanner(rows);
         // MODE: a slide switch, packet terminal (left) or APRS station (right)
         addModeSwitch(rows);
         rows.add(new TermView.Row());
@@ -2446,38 +2444,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage("Switch to PACKET mode (and your gateway's frequency) first", ALERT);
             return;
         }
-        if (wl().busy() || !PacketMonitor.get().link().isIdle()) {
-            winlinkGo();                        // it says what's in the way
-            return;
-        }
-        final long hz = gatewayHz();
-        final String call = wlSettings().gateway;
-        if (!canTune()) {
-            winlinkGo();
-            if (hz > 0) showMessage(call + " is on " + GatewayList.mhz(hz) + " MHz: the radio has to be on it", HOT);
-            return;
-        }
-        java.util.function.LongConsumer on = f -> {
-            if (f <= 0) winlinkGo();
-            else withRadio(() -> offerTune(f, call, this::winlinkGo,
-                    why -> tuneDialog(GatewayList.mhz(f) + " MHz", call, why, this::winlinkGo)));
-        };
-        if (hz > 0) {
-            on.accept(hz);
-            return;
-        }
-        String cur = prefs.getString(KEY_WGATE, "").trim();
-        for (TermSession.Target t : gateways()) {
-            if (t.describe().equalsIgnoreCase(cur)) {
-                askFrequency(KEY_WGATES, t, on);
-                return;
-            }
-        }
-        winlinkGo();
-    }
-
-    /** Starts the mail session. The radio is already where it should be. */
-    private void winlinkGo() {
         String err = wl().startRadio(wlSettings());
         if (err != null) {
             showMessage(err, ALERT);
@@ -2511,8 +2477,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void useGateway(TermSession.Target t) {
-        long hz = GatewayList.noteHz(t.note);
-        prefs.edit().putString(KEY_WGATE, t.describe()).putString(KEY_WGATE_HZ, hz > 0 ? t.describe() + "|" + hz : "").apply();
+        prefs.edit().putString(KEY_WGATE, t.describe()).apply();
         showMessage("Gateway: " + t.describe(), HOT);
         if (!stack.isEmpty()) screen = stack.pop();
         render(false);
@@ -3009,334 +2974,19 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage("Switch to PACKET mode first (the MODE switch on the main screen)", ALERT);
             return;
         }
-        Runnable go = () -> {
-            gateways();   // makes sure the list exists before the gateway in use changes
-            prefs.edit().putString(KEY_WGATE, g.call).putString(KEY_WGATE_HZ, g.call + "|" + g.hz).apply();
-            winlinkGo();
-        };
-        if (canTune()) {
-            if (!PacketMonitor.get().link().isIdle()) {
-                showMessage("The radio link is busy. Disconnect the terminal first", ALERT);
-                return;
-            }
-            withRadio(() -> offerTune(g.hz, g.call, go, why -> tuneDialog(g.mhz() + " MHz", g.call, why, go)));
-            return;
-        }
         if (!PacketMonitor.get().isRunning()) {
             showMessage("Start the monitor first (MONITOR 1), then connect", ALERT);
             return;
         }
-        tuneDialog(g.mhz() + " MHz", g.call, null, go);
-    }
-
-    // ---------------------------------------------------------------- tuning the radio (UV-Pro over Bluetooth)
-
-    static final String KEY_WGATE_HZ = "wlGateHz";       // "GATEWAY|HZ" for the gateway in use
-    static final String KEY_NO_FREQ = "noFreq:";         // + call: the user doesn't want to be asked for it again
-    private boolean startingFor = false;                 // the monitor is being started for a connection
-
-    /** True when the Bluetooth radio picked is one PocketPacket can tune. */
-    private boolean canTune() {
-        return btLink() && !prefs.getString(KEY_BTADDR, "").isEmpty() && RadioTune.isUvPro(prefs.getString(KEY_BTNAME, ""));
-    }
-
-    /** Runs next once the Bluetooth radio is connected, starting the monitor if it's off. */
-    private void withRadio(Runnable next) {
-        if (!btScanPermitted() && afterPermission == null) {
-            // finding the radio for tuning takes a Bluetooth scan. Refused is fine too: then its address has to do
-            afterPermission = () -> withRadioNow(next);
-            requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN,
-                    Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_TUNE);
-            return;
-        }
-        withRadioNow(next);
-    }
-
-    private Runnable afterPermission = null;
-    private boolean askedScan = false;                  // once each time the app is opened
-
-    private void withRadioNow(Runnable next) {
-        if (PacketMonitor.get().tncOpen() && RadioTune.get(this).connected()) {
-            next.run();
-            return;
-        }
-        startingFor = true;
-        if (!PacketMonitor.get().isRunning()) startWithPermission();
-        whenConnected(() -> {
-            startingFor = false;
-            next.run();
-        }, 200, false);
-    }
-
-    private void whenConnected(Runnable next, int tries, boolean seenRunning) {
-        handler.postDelayed(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            boolean run = PacketMonitor.get().isRunning();
-            if (PacketMonitor.get().tncOpen() && RadioTune.get(this).connected()) next.run();
-            else if (tries <= 0 || (seenRunning && !run)) startingFor = false;      // the status line says why
-            else whenConnected(next, tries - 1, run || seenRunning);
-        }, 300);
-    }
-
-    /**
-     * Gets the radio onto a frequency, asking first, then runs ready. Nothing is transmitted until then. byHand is
-     * what to show when the radio can't be tuned or the user would rather do it (it gets the reason, or null).
-     */
-    private void offerTune(long hz, String who, Runnable ready, java.util.function.Consumer<String> byHand) {
-        final RadioTune t = RadioTune.get(this);
-        t.holdBack();
-        showMessage(t.takesTurns() ? "Asking the radio (about 10 seconds) ..." : "Asking the radio ...", HOT);
-        render(false);
-        if (t.tunedHz() == hz && !t.moved()) {
-            t.recheck(hz, (c, err) -> {
-                if (gone()) return;
-                if (c == RadioTuner.Check.RIGHT) tuned(hz, ready);
-                else planTune(t, hz, who, ready, byHand);
-            });
-        } else {
-            planTune(t, hz, who, ready, byHand);
-        }
-    }
-
-    private boolean gone() {
-        return isFinishing() || isDestroyed();
-    }
-
-    private void tuned(long hz, Runnable ready) {
-        RadioTune t = RadioTune.get(this);
-        showMessage("The radio is on " + GatewayList.mhz(hz) + " MHz" + (t.inTurn() ? ". Bringing packet back ..." : ""), HOT);
-        render(false);
-        t.letGo(() -> {
-            if (gone()) return;
-            ready.run();
-            render(false);
+        tuneDialog(g.mhz() + " MHz", g.call, () -> {
+            gateways();   // makes sure the list exists before the gateway in use changes
+            prefs.edit().putString(KEY_WGATE, g.call).apply();
+            winlinkRadio();
         });
     }
 
-    private void planTune(RadioTune t, long hz, String who, Runnable ready, java.util.function.Consumer<String> byHand) {
-        t.plan(hz, (plan, err) -> {
-            if (gone()) return;
-            if (err != null) {
-                byHand.accept("PocketPacket couldn't tune it: " + err + ".");
-                return;
-            }
-            if (plan.already) {
-                tuned(hz, ready);
-                return;
-            }
-            boolean aprs = RadioTune.APRS.equals(who);
-            List<TermView.Row> b = new ArrayList<>();
-            b.add(boxCenter("For " + who + ". This changes:", SUB, false, COLS - 4));
-            b.add(new TermView.Row());
-            for (String[] c : plan.changes) {
-                b.add(new TermView.Row().add(pad(c[0], 11), DIM).add(fit(c[1], COLS - 15), SEC0, false));
-                b.add(new TermView.Row().add(spaces(9) + "► ", HOT).add(fit(c[2], COLS - 15), HOT));
-            }
-            b.add(new TermView.Row());
-            boolean adds = !plan.changes.isEmpty() && plan.changes.get(0)[0].equals("NEW");
-            boxText(b, (adds ? "One new channel is saved in an empty spot and stays there. The ones you have aren't touched. "
-                    : "None of your saved channels are changed. ") + "The radio goes back how it was "
-                    + (aprs ? "when you leave APRS mode or stop the monitor." : "a minute after you're done."), SEC0);
-            if (t.takesTurns()) boxText(b, "Don't change its channel until then: PocketPacket can't see that while it's on packet.", SUB);
-            hrlDialog("TUNE THE UV-PRO TO " + GatewayList.mhz(hz) + "?", b, () -> cancelTune(t),
-                    new Btn("YES, TUNE IT", HOT, () -> doTune(t, hz, who, ready, byHand)),
-                    new Btn("I'LL SET IT MYSELF", SEC0, () -> {
-                        t.letGo();                  // packet comes back while they set it; the pop-up holds again
-                        t.holdBack();
-                        byHand.accept(null);
-                    }),
-                    new Btn(aprs ? "LEAVE IT AS IT IS" : "CANCEL", DIM, () -> cancelTune(t)));
-        });
-    }
-
-    private void cancelTune(RadioTune t) {
-        t.letGo();
-        showMessage("The radio wasn't changed", DIM);
-        render(false);
-    }
-
-    private void doTune(RadioTune t, long hz, String who, Runnable ready, java.util.function.Consumer<String> byHand) {
-        showMessage("Tuning the radio ...", HOT);
-        render(false);
-        t.tune(hz, who, (check, err) -> {
-            if (gone()) return;
-            if (err != null) {
-                byHand.accept("PocketPacket couldn't tune it: " + err + ".");
-                return;
-            }
-            if (check == RadioTuner.Check.RIGHT) {
-                tuned(hz, ready);
-                return;
-            }
-            Runnable no = () -> t.putBack((ok, e) -> {
-                t.letGo();
-                showMessage(e == null ? "The radio is back how it was" : "Couldn't put the radio back: " + e, e == null ? HOT : ALERT);
-                render(false);
-            });
-            List<TermView.Row> b = new ArrayList<>();
-            boxText(b, "The radio took the frequency, but its status still names another channel. Look at the radio: "
-                    + "does its screen show " + GatewayList.mhz(hz) + "?", SEC0);
-            hrlDialog("CHECK THE RADIO'S SCREEN", b, no,
-                    new Btn("YES, IT SHOWS " + GatewayList.mhz(hz), HOT, () -> {
-                        t.looked();
-                        tuned(hz, ready);
-                    }),
-                    new Btn("NO, PUT IT BACK", SEC0, no));
-        });
-    }
-
-    /** In APRS mode: offer the region's APRS frequency. */
-    private void offerAprs() {
-        if (!aprsMode()) return;
-        prefs.edit().putLong(KEY_AFREQ_TOLD, aprsHz()).apply();
-        offerTune(aprsHz(), RadioTune.APRS, () -> { }, why -> {
-            if (why != null) showMessage(why, ALERT);
-            frequencyReminder(true);
-        });
-    }
-
-    /** The radio was moved while PocketPacket was using it. */
-    private void movedDialog() {
-        final RadioTune t = RadioTune.get(this);
-        final long hz = t.tunedHz();
-        final String who = t.tunedFor();
-        List<TermView.Row> b = new ArrayList<>();
-        boxText(b, "PocketPacket had it on " + GatewayList.mhz(hz) + " for " + who + " and stopped transmitting when it moved.", SEC0);
-        hrlDialog("THE RADIO WAS MOVED", b, null,
-                new Btn("TUNE IT TO " + GatewayList.mhz(hz) + " AGAIN", HOT, () -> doTune(t, hz, who, () -> { },
-                        why -> showMessage(why == null ? "" : why, ALERT))),
-                new Btn("LEAVE IT WHERE IT IS", SEC0, () -> t.putBack((ok, e) -> {
-                    if (e == null) t.letGo();
-                    showMessage(e == null ? "PocketPacket let go of the frequency" : "Not yet: " + e, e == null ? HOT : ALERT);
-                    render(false);
-                })));
-    }
-
-    /** One line on the main screen while the radio is tuned, or was left tuned. */
-    private void tuneBanner(List<TermView.Row> rows) {
-        if (!canTune()) return;
-        final RadioTune t = RadioTune.get(this);
-        PacketMonitor m = PacketMonitor.get();
-        boolean open = m.tncOpen();
-        long on = t.tunedHz(), left = t.leftOn(prefs.getString(KEY_BTADDR, ""));
-        String text;
-        int tok = ALERT;
-        Runnable tap;
-        if (t.moved()) {
-            text = "RADIO MOVED OFF " + GatewayList.mhz(on) + " · TAP";
-            tap = this::movedDialog;
-        } else if (open && aprsMode() && t.held() != null && !t.writing()) {
-            text = "APRS WAITS FOR ITS FREQUENCY · TAP";
-            tap = this::offerAprs;
-        } else if (on != 0) {
-            long s = t.backIn();
-            text = "RADIO ON " + GatewayList.mhz(on) + (s >= 0 ? " · BACK IN " + s + " s" : " · TAP: PUT BACK");
-            tok = STN;
-            tap = () -> {
-                if (!m.link().isIdle() || wl().busy()) {
-                    showMessage("Disconnect first, then the radio can go back", ALERT);
-                    return;
-                }
-                showMessage("Putting the radio back ...", HOT);
-                t.putBack((ok, e) -> {
-                    showMessage(e == null ? "The radio is back how it was" : "Not yet: " + e, e == null ? HOT : ALERT);
-                    render(false);
-                });
-            };
-        } else if (left != 0) {
-            text = "RADIO LEFT ON " + GatewayList.mhz(left) + " · TAP: PUT BACK";
-            tap = () -> {
-                if (!open) withRadio(() -> { });            // connecting puts it back
-                else t.putBack((ok, e) -> {
-                    showMessage(e == null ? "The radio is back how it was" : "Not yet: " + e, e == null ? HOT : ALERT);
-                    render(false);
-                });
-            };
-        } else {
-            return;
-        }
-        TermView.Row r = center("► " + text + " ◄", tok, true);
-        r.tap = c -> tap.run();
-        r.pressTok = SEC0;
-        rows.add(r);
-        rows.add(new TermView.Row());
-    }
-
-    /** Asks once for the frequency of something saved without one, and puts it in its note. */
-    private void askFrequency(String listKey, TermSession.Target t, java.util.function.LongConsumer next) {
-        if (prefs.getBoolean(KEY_NO_FREQ + t.call, false)) {
-            next.accept(0);
-            return;
-        }
-        textDialog("WHAT FREQUENCY IS " + t.call + " ON?", "In MHz, for example 145.050. It's kept in the note, so you're "
-                + "only asked once. Blank: don't tune the radio for this one.", "", false, false, v -> {
-                    long hz = v.isEmpty() ? 0 : GatewayList.parseMhz(v);
-                    if (hz < 0) {
-                        showMessage("Type it in MHz, like 145.050", ALERT);
-                        return false;
-                    }
-                    if (hz == 0) prefs.edit().putBoolean(KEY_NO_FREQ + t.call, true).apply();
-                    else prefs.edit().putString(listKey, GatewayList.withFrequency(prefs.getString(listKey, ""), t, hz)).apply();
-                    next.accept(hz);
-                    return true;
-                });
-    }
-
-    /** A saved station was tapped: get the radio on its frequency, then connect. */
-    private void connectSaved(TermSession.Target t) {
-        long hz = GatewayList.noteHz(t.note);
-        if (!canTune()) {
-            if (hz > 0) session().add(t.call + " is on " + GatewayList.mhz(hz) + " MHz. Set the radio to it", TermSession.Kind.SYS);
-            doConnect(t);
-            return;
-        }
-        if (hz > 0) connectOn(t, hz);
-        else askFrequency(KEY_STATIONS, t, f -> connectOn(t, f));
-    }
-
-    private void connectOn(TermSession.Target t, long hz) {
-        if (hz <= 0) {
-            doConnect(t);
-            return;
-        }
-        session().add("*** Getting the radio on " + GatewayList.mhz(hz) + " ...", TermSession.Kind.SYS);
-        withRadio(() -> offerTune(hz, t.call, () -> doConnect(t),
-                why -> tuneDialog(GatewayList.mhz(hz) + " MHz", t.call, why, () -> doConnect(t))));
-        render(false);
-    }
-
-    /** The frequency of the gateway in use, or 0: picked in the finder, or from its saved note. */
-    private long gatewayHz() {
-        String cur = prefs.getString(KEY_WGATE, "").trim();
-        String[] p = prefs.getString(KEY_WGATE_HZ, "").split("\\|");
-        if (p.length == 2 && p[0].equalsIgnoreCase(cur)) {
-            try {
-                return Long.parseLong(p[1]);
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        for (TermSession.Target t : gateways()) if (t.describe().equalsIgnoreCase(cur)) return GatewayList.noteHz(t.note);
-        return 0;
-    }
-
-    private static final class Btn {
-        final String label;
-        final int tok;
-        final Runnable run;
-
-        Btn(String label, int tok, Runnable run) {
-            this.label = label;
-            this.tok = tok;
-            this.run = run;
-        }
-    }
-
-    private void boxText(List<TermView.Row> body, String text, int tok) {
-        for (String w : wrap(text, COLS - 4)) body.add(new TermView.Row().add(w, tok, false));
-    }
-
-    /** The double-line pop-up that can't be missed. cancelled runs when it's closed with Back. */
-    private void hrlDialog(String title, List<TermView.Row> middle, Runnable cancelled, Btn... btns) {
+    /** Says what to set the radio to, and only goes on when the user says it's done. */
+    private void tuneDialog(String freq, String who, Runnable ready) {
         final Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(false);
@@ -3349,9 +2999,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         final int inner = COLS - 4;
         List<TermView.Row> body = new ArrayList<>();
         body.add(new TermView.Row());
-        body.add(boxCenter(" ▲ " + title + " ▲ ", ALERT, true, inner));
+        body.add(boxCenter(" ▲ SET THE RADIO FREQUENCY ▲ ", ALERT, true, inner));
         body.add(new TermView.Row());
-        body.addAll(middle);
+        body.add(boxCenter("To call " + who + ", tune to", SUB, false, inner));
+        body.add(boxCenter(" " + freq + " ", HOT, true, inner));
+        body.add(new TermView.Row());
+        for (String w : wrap("FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to.", inner)) {
+            body.add(new TermView.Row().add(w, SEC0, false));
+        }
         body.add(new TermView.Row());
         List<TermView.Row> tr = new ArrayList<>();
         tr.add(new TermView.Row().add("╔" + rep('═', COLS - 2) + "╗", ALERT));
@@ -3371,21 +3026,20 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         TermView buttons = new TermView(this, regular, bold);
         List<TermView.Row> br = new ArrayList<>();
         br.add(new TermView.Row().noPress());
-        for (final Btn b : btns) {
-            TermView.Row r = new TermView.Row().add(" ► ", HOT).add("[ " + b.label + " ]", b.tok);
-            r.tap = c -> {
-                d.dismiss();
-                b.run.run();
-            };
-            br.add(r);
-        }
+        TermView.Row ok = new TermView.Row().add(" ► ", HOT).add("[ RADIO IS SET: CONNECT ]", HOT);
+        ok.tap = c -> {
+            d.dismiss();
+            ready.run();
+        };
+        TermView.Row no = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
+        no.tap = c -> d.dismiss();
+        br.add(ok);
+        br.add(no);
         buttons.setTheme(theme, false);
         buttons.setContent(br, null);
         box.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        ScrollView sv = new ScrollView(this);            // a long list of changes on a small screen
-        sv.addView(box);
-        d.setContentView(sv);
+        d.setContentView(box);
         Window w = d.getWindow();
         if (w != null) {
             GradientDrawable bg = new GradientDrawable();
@@ -3394,55 +3048,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             w.setBackgroundDrawable(bg);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        if (cancelled != null) d.setOnCancelListener(x -> cancelled.run());
         d.show();
-    }
-
-    /** Says what to set the radio to, and only goes on when the user says it's done. why: a line above it, or null. */
-    private void tuneDialog(String freq, String who, String why, Runnable ready) {
-        final int inner = COLS - 4;
-        final RadioTune t = canTune() ? RadioTune.get(this) : null;
-        Runnable release = () -> {
-            if (t != null) t.letGo();
-        };
-        List<TermView.Row> b = new ArrayList<>();
-        if (why != null) {
-            boxText(b, why, ALERT);
-            b.add(new TermView.Row());
-        }
-        b.add(boxCenter("To call " + who + ", tune to", SUB, false, inner));
-        b.add(boxCenter(" " + freq + " ", HOT, true, inner));
-        b.add(new TermView.Row());
-        boxText(b, "FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to."
-                + (t != null ? " Use a saved channel: the UV-Pro doesn't send packets on a typed-in frequency." : ""), SEC0);
-        Btn go = new Btn("RADIO IS SET: CONNECT", HOT, () -> {
-            if (t == null) ready.run();
-            else t.letGo(ready);
-        });
-        Btn no = new Btn("CANCEL", DIM, release);
-        if (why == null) hrlDialog("SET THE RADIO FREQUENCY", b, release, go, no);
-        else hrlDialog("SET THE RADIO FREQUENCY", b, release, go, new Btn("SHARE THE TUNING LOG", SEC0, () -> {
-            shareTuneLog();
-            tuneDialog(freq, who, why, ready);          // still here when they come back
-        }), no);
-    }
-
-    private void shareTuneLog() {
-        String log = RadioTune.logText();
-        if (log.isEmpty()) {
-            showMessage("Nothing in the tuning log yet", DIM);
-            return;
-        }
-        String head = "PocketPacket " + versionName() + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android "
-                + Build.VERSION.RELEASE + "\nRadio: " + prefs.getString(KEY_BTNAME, "") + ", picked as "
-                + (prefs.getBoolean(KEY_BTLE, false) ? "BLE" : "paired") + "\nLink: " + PacketMonitor.get().input() + "\n\n";
-        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "PocketPacket tuning log")
-                .putExtra(Intent.EXTRA_TEXT, head + log);
-        try {
-            startActivity(Intent.createChooser(i, "Share the tuning log"));
-        } catch (Exception e) {
-            showMessage("No app to share with", ALERT);
-        }
     }
 
     private void editWinlinkAccount() {
@@ -4327,17 +3933,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     private void toggleMode(boolean remind) {
         boolean aprs = !aprsMode();
-        final RadioTune t = canTune() ? RadioTune.get(this) : null;
-        final boolean open = t != null && PacketMonitor.get().tncOpen();
-        if (t != null && (t.inTurn() || t.writing())) {
-            showMessage("The radio is being set. Try again in a few seconds", ALERT);
-            return;
-        }
-        if (open && (!PacketMonitor.get().link().isIdle() || wl().busy() || t.writing())) {
-            showMessage("Disconnect first, then switch modes", ALERT);
-            return;
-        }
-        if (open) t.holdBack();              // no beacon until the radio is on the APRS frequency
         prefs.edit().putString(KEY_MODE, aprs ? "aprs" : "packet").apply();
         applyAprsSettings();
         if (aprs && !locationOk() && parseLatLon(prefs.getString(KEY_AFIXED, "")) == null) {
@@ -4348,21 +3943,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (PacketMonitor.get().isRunning()) MonitorService.start(this);
         render(true);
         showMessage(aprs ? "APRS mode. Tune the radio to " + aprsMhz() : "Packet mode. Tune the radio to your node (145.050)", HOT);
-        if (open && aprs) {
-            offerAprs();
-        } else if (open && t.tunedHz() != 0) {
-            showMessage("Packet mode. Putting the radio back ...", HOT);
-            t.putBack((ok, e) -> {
-                t.letGo();
-                showMessage(e == null ? "Packet mode. The radio is back how it was" : "Couldn't put the radio back yet: " + e,
-                        e == null ? HOT : ALERT);
-                render(false);
-            });
-        } else {
-            if (open) t.letGo();
-            if (t != null && aprs) showMessage("APRS mode. PocketPacket offers to tune the radio when the monitor starts", HOT);
-            else if (remind) frequencyReminder(aprs);
-        }
+        if (remind) frequencyReminder(aprs);
     }
 
     // ---------------------------------------------------------------- the APRS frequency where we are
@@ -4438,8 +4019,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (hz == told) return;
         // nobody told yet (first run of this version): the app always said 144.390 before
         if (told == 0 && hz == AprsRegions.NORTH_AMERICA) prefs.edit().putLong(KEY_AFREQ_TOLD, hz).apply();
-        else if (!canTune()) frequencyReminder(true);
-        else if (PacketMonitor.get().tncOpen() && RadioTune.get(this).held() == null) offerAprs();
+        else frequencyReminder(true);
     }
 
     private void buildAprsFreq(List<TermView.Row> rows, List<TermView.Img> imgs) {
@@ -4479,8 +4059,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         String cc = networkCountry();
         boolean guess = set == 0 && (cc.isEmpty() ? positionHz() == 0 : !AprsRegions.named(cc));
         for (String l : wrap((guess ? "This one is a best guess for where you are: check it with local hams. " : "")
-                + (canTune() ? "PocketPacket offers to tune your UV-Pro to it." : "PocketPacket tells you the frequency; you set the radio.")
-                + " Check your country's band plan before "
+                + "PocketPacket tells you the frequency; you set the radio. Check your country's band plan before "
                 + "you transmit somewhere new.", W)) {
             c.add(new TermView.Row().add(l, guess ? ALERT : DIM, false).noPress());
         }
@@ -4499,14 +4078,12 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         prefs.edit().putLong(KEY_AFREQ, hz).apply();
         prefs.edit().putLong(KEY_AFREQ_TOLD, aprsHz()).apply();
         render(false);
-        if (aprsMode() && canTune() && PacketMonitor.get().tncOpen()) offerAprs();
-        else showMessage("APRS: tune the radio to " + aprsMhz() + " MHz", HOT);
+        showMessage("APRS: tune the radio to " + aprsMhz() + " MHz", HOT);
     }
 
     /** A pop-up that's hard to miss: the radio has to be retuned after switching modes. */
     private void frequencyReminder(boolean aprs) {
         if (aprs) prefs.edit().putLong(KEY_AFREQ_TOLD, aprsHz()).apply();
-        final boolean[] picking = {false};
         final Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(false);
@@ -4569,7 +4146,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         if (aprs) {
             TermView.Row pick = new TermView.Row().add(" ► ", HOT).add("[ OTHER REGION OR FREQUENCY ]", SEC0);
             pick.tap = c -> {
-                picking[0] = true;
                 d.dismiss();
                 go("aprsfreq");
             };
@@ -4589,11 +4165,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             win.setBackgroundDrawable(bg);
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        d.setOnDismissListener(x -> {
-            RadioTune t = RadioTune.ifUsed();
-            // the user has set it (or left it) themselves. Not when they're off to pick another frequency
-            if (t != null && aprs && !picking[0]) t.letGo();
-        });
         d.show();
     }
 
@@ -5076,7 +4647,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 render(true);
                 scrollToBottom();
                 if (!PacketMonitor.get().link().isIdle()) session().add("Already connected - /d first", TermSession.Kind.ERR);
-                else connectSaved(t);
+                else doConnect(t);
                 render(false);
             };
             r.pressTok = SEC0;
@@ -5353,7 +4924,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "loc": requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC); break;
             case "aprsfreq": go("aprsfreq"); break;
-            case "tunelog": shareTuneLog(); break;
             case "aprsmode": if (!aprsMode()) toggleMode(); break;
             case "term": go("term"); break;
             case "github": openUrl(GITHUB); break;
@@ -5723,11 +5293,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 showMessage("No location: set a fixed position (APRS 5) to beacon", ALERT);
             }
         }
-        if (requestCode == REQ_TUNE && afterPermission != null) {
-            Runnable next = afterPermission;
-            afterPermission = null;
-            next.run();
-        }
         if (requestCode == REQ_FIND) {
             if (locationOk()) locate();
             else showMessage("No location permission. Type your grid square instead", ALERT);
@@ -5758,14 +5323,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void beginMonitorNow() {
-        if (canTune() && !btScanPermitted() && afterPermission == null && !askedScan) {
-            // one connection for packet and tuning is found with a scan. Refused is fine too: it connects as before
-            askedScan = true;
-            afterPermission = this::beginMonitorNow;
-            requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN,
-                    Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_TUNE);
-            return;
-        }
         applyRadioSettings();
         try {
             MonitorService.start(this);
@@ -5779,10 +5336,6 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage(n.isEmpty() ? "Pick your Bluetooth TNC first (RADIO 9)" : "Connecting to " + n + " ...",
                     n.isEmpty() ? ALERT : HOT);
             handler.postDelayed(() -> render(false), 400);
-            if (canTune() && aprsMode() && !startingFor) {
-                RadioTune.get(this);                     // from here on it holds beacons back until we've asked
-                whenConnected(() -> withRadio(this::offerAprs), 200, false);
-            }
             return;
         }
         showMessage(PacketMonitor.findUsbInput(this) != null ? "Monitor starting"

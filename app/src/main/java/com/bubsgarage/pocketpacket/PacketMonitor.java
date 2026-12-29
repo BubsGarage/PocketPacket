@@ -170,12 +170,6 @@ public final class PacketMonitor {
         public void notice(String text, boolean bad) {
             PacketMonitor.this.notice(text, bad);
         }
-
-        @Override
-        public String held() {
-            RadioTune t = btMode ? RadioTune.ifUsed() : null;
-            return t == null ? null : t.heldForAprs();
-        }
     });
 
     /** A Winlink session that owns the AX.25 link while it runs. */
@@ -236,7 +230,8 @@ public final class PacketMonitor {
         link = new Ax25Link(new Ax25Link.Io() {
             @Override
             public void send(byte[] frame) {
-                if (sendFrame(frame)) logFrame(frame, true);
+                sendFrame(frame);
+                logFrame(frame, true);
             }
 
             @Override
@@ -363,83 +358,15 @@ public final class PacketMonitor {
         });
     }
 
-    /**
-     * Out to whichever radio link is in use. False: held back, because the radio isn't known to be on the right
-     * frequency (RadioTune). Everything PocketPacket transmits goes through here.
-     */
-    private boolean sendFrame(byte[] frame) {
+    /** Out to whichever radio link is in use. */
+    private void sendFrame(byte[] frame) {
         if (btMode) {
-            if (txHeld() != null) return false;
             BtTnc t = tnc;
-            if (t == null || !t.isOpen()) return false;
-            sentLast = SystemClock.elapsedRealtime();
-            t.write(Kiss.encodeData(frame));
-            RadioTune rt = RadioTune.ifUsed();
-            if (rt != null) rt.sent();
+            if (t != null && t.isOpen()) t.write(Kiss.encodeData(frame));
         } else {
             Transmitter t = tx;
             if (t != null) t.send(frame);
         }
-        return true;
-    }
-
-    private volatile long sentLast = -60_000;       // when a frame last went to the Bluetooth radio
-
-    private String txHeld() {
-        RadioTune t = btMode ? RadioTune.ifUsed() : null;
-        return t == null ? null : t.held();
-    }
-
-    /** Milliseconds since the last frame went to the Bluetooth radio. */
-    long sinceSent() {
-        return SystemClock.elapsedRealtime() - sentLast;
-    }
-
-    /** The Bluetooth radio is connected and taking frames. */
-    boolean tncOpen() {
-        BtTnc t = tnc;
-        return running && btMode && t != null && t.isOpen() || closing && t != null && t.isOpen();
-    }
-
-    // The UV-Pro takes one Bluetooth link at a time, so the KISS link steps aside while the frequency is set.
-    private static final int RUN = 0, STEP_ASIDE = 1, ASIDE = 2, COME_BACK = 3;
-    private volatile int turn = RUN;
-
-    /** Closes the KISS link but keeps the monitor running. Blocking. False if it couldn't. */
-    boolean stepAside() throws InterruptedException {
-        if (!tncOpen() || closing) return false;
-        turn = STEP_ASIDE;
-        for (int i = 0; i < 100 && running && turn != ASIDE; i++) Thread.sleep(50);
-        if (turn != ASIDE) turn = RUN;                 // it never got to it: carry on as before
-        return running && turn == ASIDE;
-    }
-
-    /** Opens the KISS link again. Blocking. False when it didn't come back (the monitor then stops by itself). */
-    boolean comeBack() throws InterruptedException {
-        if (turn == RUN) return tncOpen();
-        turn = COME_BACK;
-        for (int i = 0; i < 1200 && running && turn != RUN; i++) Thread.sleep(50);
-        return running && turn == RUN && tncOpen();
-    }
-
-    private volatile boolean closing;               // stopping, but the Bluetooth link is still open
-
-    /** The control service, when it's on the connection KISS is using. Null otherwise. */
-    RadioControl sharedControl() {
-        BtTnc t = tnc;
-        return t instanceof BtTnc.Ble && ((BtTnc.Ble) t).controlUp() ? new RadioControl((BtTnc.Ble) t) : null;
-    }
-
-    android.bluetooth.BluetoothDevice tncDevice() {
-        BtTnc t = tnc;
-        return t == null ? null : t.device();
-    }
-
-    /** News about the radio's frequency: on the screen, and in the terminal so it's there later. */
-    void tuneNotice(String text, boolean bad) {
-        session.add("*** " + text, bad ? TermSession.Kind.ERR : TermSession.Kind.SYS);
-        notifyTerminal();
-        notice(text, bad);
     }
 
     public boolean btMode() {
@@ -642,8 +569,6 @@ public final class PacketMonitor {
         if (btMode) {
             BtTnc t = tnc;
             if (t == null || !t.isOpen()) return "the Bluetooth TNC isn't connected";
-            RadioTune rt = RadioTune.ifUsed();
-            if (rt != null && rt.heldForAprs() != null) return rt.heldForAprs();
         } else {
             Transmitter t = tx;
             if (t == null) return "the monitor isn't running";
@@ -652,7 +577,8 @@ public final class PacketMonitor {
         }
         byte[] f = Ax25Frame.encode(Aprs.TOCALL, from, path, true, 0x03, 0xF0,
                 info.getBytes(StandardCharsets.ISO_8859_1));
-        if (sendFrame(f)) logFrame(f, true);
+        sendFrame(f);
+        logFrame(f, true);
         return null;
     }
 
@@ -662,7 +588,6 @@ public final class PacketMonitor {
         if (!running) return "Start the monitor first (MONITOR 1)";
         if (btMode) {
             if (tnc == null || !tnc.isOpen()) return "The Bluetooth TNC isn't connected yet";
-            if (txHeld() != null) return "Not sent: " + txHeld();
         } else {
             if (tx == null) return "Start the monitor first (MONITOR 1)";
             String err = tx.preparePtt();
@@ -670,7 +595,8 @@ public final class PacketMonitor {
         }
         byte[] f = Ax25Frame.encode("TEST", myCall, null, true, 0x03, 0xF0,
                 ("PocketPacket test from " + myCall).getBytes(StandardCharsets.US_ASCII));
-        if (sendFrame(f)) logFrame(f, true);
+        sendFrame(f);
+        logFrame(f, true);
         return null;
     }
 
@@ -811,14 +737,11 @@ public final class PacketMonitor {
 
         @Override
         public boolean locked() {
-            RadioTune t = RadioTune.ifUsed();
-            return t != null && t.writing();         // the radio's frequency is being set
+            return false;
         }
 
         @Override
         public void release(Context c) {
-            RadioTune t = RadioTune.ifUsed();
-            if (t != null) t.hurry();                // the other app only waits a few seconds
             MonitorService.stop(c);
         }
     };
@@ -1037,15 +960,11 @@ public final class PacketMonitor {
             postStatus("No Bluetooth TNC picked (RADIO 9)", false);
             return;
         }
-        // An earlier connection may still be putting the radio back (up to 6 s): let it finish first
-        for (int i = 0; i < 70 && btHeld.get() > 1 && running; i++) SystemClock.sleep(100);
         input = "Bluetooth TNC (connecting to " + name + ")";
         sampleRate = 0;
-        final RadioTune tune = RadioTune.isUvPro(btName) ? RadioTune.get(ctx) : null;
-        turn = RUN;
         postStatus("Connecting to Bluetooth TNC " + name + " ...", true);
         final boolean[] lost = {false};
-        final BtTnc.Listener ears = new BtTnc.Listener() {
+        BtTnc.Result r = BtTnc.open(ctx, btAddr, name, btLe, new BtTnc.Listener() {
             @Override
             public void onFrame(byte[] ax25) {
                 onFrameBytes(ax25);
@@ -1055,19 +974,9 @@ public final class PacketMonitor {
             public void onClosed(String why) {
                 lost[0] = true;
             }
-        };
-        final String at = btAddr;
-        final boolean le = btLe;
-        // A UV-Pro: one BLE connection for packet and tuning, if it can be had
-        BtTnc.Result r = tune == null ? null : BtTnc.openBoth(ctx, at, ears, step -> postStatus(step, true));
-        if (r != null && running) tnc = r.tnc;
-        // puts the radio back before anything is sent, if a drop left it tuned
-        if (tune != null && running) tune.beforeOpen(at);
-        if (r == null && running) r = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
-        if (r == null) r = new BtTnc.Result(null, "stopped");
+        }, step -> postStatus(step, true));
         if (r.tnc == null || !running) {
             if (r.tnc != null) r.tnc.close();
-            tnc = null;
             running = false;
             String why = r.error == null ? "stopped" : r.error;
             failPending(why);
@@ -1076,39 +985,15 @@ public final class PacketMonitor {
         }
         tnc = r.tnc;
         input = "Bluetooth TNC (" + name + ", " + r.tnc.kind() + ")";
-        tncTiming(r.tnc);
+        // TNC timing, in KISS units of 10 ms
+        tnc.write(Kiss.encodeParam(Kiss.TXDELAY, txDelayMs / 10));
+        tnc.write(Kiss.encodeParam(Kiss.PERSIST, 63));
+        tnc.write(Kiss.encodeParam(Kiss.SLOTTIME, 10));
+        tnc.write(Kiss.encodeParam(Kiss.TXTAIL, Math.max(1, txTailMs / 10)));
         postStatus("Listening: " + input, true);
-        if (tune != null) tune.onConnected();
         runPending();
 
-        boolean aside = false;                           // we closed the link ourselves, for the control link
-        while (running && (tnc.isOpen() || turn != RUN)) {
-            if (turn == STEP_ASIDE) {
-                tnc.close();
-                aside = true;
-                postStatus("Setting the radio's frequency ...", true);
-                turn = ASIDE;
-            }
-            if (turn == ASIDE) {
-                SystemClock.sleep(50);
-                continue;
-            }
-            if (turn == COME_BACK) {
-                BtTnc.Result b = null;
-                for (int i = 0; i < 3 && running && (b == null || b.tnc == null); i++) {
-                    SystemClock.sleep(i == 0 ? 600 : 1500);      // the radio needs a moment between links
-                    b = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
-                }
-                if (b == null || b.tnc == null) {
-                    lost[0] = true;
-                    break;
-                }
-                tnc = b.tnc;
-                tncTiming(b.tnc);
-                aside = false;
-                postStatus("Listening: " + input, true);
-                turn = RUN;
-            }
+        while (running && tnc.isOpen()) {
             link.tick();
             runner.tick();
             aprs.tick();
@@ -1118,34 +1003,15 @@ public final class PacketMonitor {
                 break;
             }
         }
-        boolean dropped = lost[0] || !tnc.isOpen() && !aside;
-        boolean wanted = running;                        // nobody asked it to stop
+        boolean dropped = running && lost[0];
         link.abort();
-        if (tune != null) {
-            if (dropped) tune.onGone();
-            else {
-                if (tune.takesTurns()) tnc.close();
-                closing = true;
-                tune.beforeClose();                      // puts the radio back before anyone else gets it
-                closing = false;
-            }
-        }
         tnc.close();
         tnc = null;
-        if (thread == null || thread == Thread.currentThread()) running = false;     // not a newer connection's
-        dropped &= wanted;
+        running = false;
         if (dropped) {
             notice("The Bluetooth TNC disconnected", true);
             postStatus("Bluetooth TNC disconnected. Is it on and in range?", false);
         }
-    }
-
-    /** TNC timing, in KISS units of 10 ms. */
-    private void tncTiming(BtTnc t) {
-        t.write(Kiss.encodeParam(Kiss.TXDELAY, txDelayMs / 10));
-        t.write(Kiss.encodeParam(Kiss.PERSIST, 63));
-        t.write(Kiss.encodeParam(Kiss.SLOTTIME, 10));
-        t.write(Kiss.encodeParam(Kiss.TXTAIL, Math.max(1, txTailMs / 10)));
     }
 
     private void failPending(String why) {
