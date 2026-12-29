@@ -110,6 +110,24 @@ public class GatewayTest {
             GatewayList.Near n = near.get(i);
             System.out.println("          " + n.gw.call + "  " + n.gw.mhz() + "  " + GatewayList.distance(n.miles) + " " + Aprs.compass(n.bearing));
         }
+        // the frequency filter
+        ok(GatewayList.parseMhz("145.05") == 145050000L && GatewayList.parseMhz(" 145.050 MHz ") == 145050000L
+                && GatewayList.parseMhz("441") == 441000000L && GatewayList.parseMhz("145.0125") == 145012500L, "typed frequencies");
+        ok(GatewayList.parseMhz("14505") < 0 && GatewayList.parseMhz("14.105") < 0 && GatewayList.parseMhz("abc") < 0
+                && GatewayList.parseMhz("") < 0 && GatewayList.parseMhz("145,05") < 0, "typing mistakes are refused");
+        List<GatewayList.Near> one = GatewayList.onFrequency(near, 145050000L);
+        boolean right = !one.isEmpty();
+        for (int i = 0; i < one.size(); i++)
+            if (one.get(i).gw.hz != 145050000L || (i > 0 && one.get(i).miles < one.get(i - 1).miles)) right = false;
+        int want = 0;
+        for (GatewayList.Gateway x : app.gateways) if (x.hz == 145050000L) want++;
+        ok(right && one.size() == want, "filter keeps every gateway on 145.050 and nothing else, nearest first: " + one.size());
+        ok(GatewayList.onFrequency(near, 0).size() == near.size() && GatewayList.onFrequency(near, 145999000L).isEmpty(), "no filter, and nothing found");
+        int sum = 0, close = 0;
+        for (int v : GatewayList.frequencies(near, 100).values()) sum += v;
+        for (GatewayList.Near x : near) if (x.miles <= 100) close++;
+        ok(sum == close && close > 5, "frequencies in use within 100 miles add up: " + GatewayList.frequencies(near, 100));
+
         System.out.println(fails == 0 ? "GatewayTest: all passed" : "GatewayTest: " + fails + " FAILED");
         if (fails > 0) System.exit(1);
     }

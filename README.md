@@ -16,13 +16,14 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   stations, saved multi-hop routes through a node network, BBS message sending, and a log of every
   session. Works like a classic packet terminal.
 - **APRS**: stations heard with distance and direction, APRS messages with acks and retries, and
-  position beacons from the phone's GPS (SmartBeaconing) or a fixed spot. Shares positions with
+  position beacons from the phone's GPS (SmartBeaconing) or a fixed spot. Shows the APRS frequency for
+  the country you're in (144.390 in North America, 144.800 in Europe, and so on). Shares positions with
   [APRS2TAK](https://github.com/BubsGarage/APRS2TAK) so they show up in ATAK.
 - **Winlink**: radio email through an RMS gateway over packet, or through the Winlink server over
   the internet. Inbox, outbox, reply, forward, secure login. Send photos (shrunk for radio) and
   files as attachments; save attachments you receive to Downloads.
 - **Gateway finder**: Winlink packet gateways near you, by GPS or grid square, with frequency, distance,
-  direction and last report. The list is in the app, so it works with no internet; update it when you're
+  direction and last report. Filter by frequency to see one channel. The list is in the app, so it works with no internet; update it when you're
   online.
 - **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
   labels. Tap one to connect. HEARD or `/j` in the terminal.
@@ -134,6 +135,7 @@ java -cp build HeardTest       # stations heard: direct/via, node/RMS/digi label
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 java -cp build GatewayTest     # gateway finder: which gateways are kept, distances, the list in the app
+java -cp build AprsFreqTest    # the APRS frequency in each part of the world
 java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
 
@@ -151,6 +153,7 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/NetRom.java` | NET/ROM routing broadcasts and node traffic, for the monitor |
 | `core/Aprs.java`, `core/AprsMessenger.java`, `core/AprsStations.java`, `core/SmartBeacon.java` | APRS |
 | `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
+| `core/AprsRegions.java` | The APRS frequency by country or position |
 | `core/GatewayList.java`, `tools/MakeGateways.java` | The Winlink gateway list: filter, distances, update; and the tool that makes the copy in the app |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
 | `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |

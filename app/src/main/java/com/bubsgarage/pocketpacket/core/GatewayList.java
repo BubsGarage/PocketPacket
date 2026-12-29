@@ -260,6 +260,30 @@ public final class GatewayList {
         return out;
     }
 
+    /** A typed frequency in MHz ("145.05", "145.050 MHz") in Hz, or -1 if it isn't one a gateway here could use. */
+    public static long parseMhz(String text) {
+        String t = text.trim().toUpperCase(Locale.US);
+        if (t.endsWith("MHZ")) t = t.substring(0, t.length() - 3).trim();
+        if (!t.matches("\\d{2,3}(\\.\\d{1,6})?")) return -1;
+        long hz = Math.round(Double.parseDouble(t) * 1_000_000);
+        return bandOf(hz) < 0 ? -1 : hz;
+    }
+
+    /** Only the gateways on this frequency, in the same order. 0 = every frequency. */
+    public static List<Near> onFrequency(List<Near> near, long hz) {
+        if (hz <= 0) return near;
+        List<Near> out = new ArrayList<>();
+        for (Near n : near) if (Math.abs(n.gw.hz - hz) < 1000) out.add(n);     // within 1 kHz is the same channel
+        return out;
+    }
+
+    /** The frequencies in use within so many miles, lowest first, each with how many gateways are on it. */
+    public static java.util.TreeMap<Long, Integer> frequencies(List<Near> near, double miles) {
+        java.util.TreeMap<Long, Integer> out = new java.util.TreeMap<>();
+        for (Near n : near) if (n.miles <= miles) out.merge(n.gw.hz, 1, Integer::sum);
+        return out;
+    }
+
     public Gateway find(String call, long hz) {
         for (Gateway g : gateways) if (g.hz == hz && g.call.equalsIgnoreCase(call)) return g;
         return null;

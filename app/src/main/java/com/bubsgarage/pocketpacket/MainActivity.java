@@ -43,6 +43,7 @@ import com.bubsgarage.pocketpacket.core.Aprs;
 import com.bubsgarage.pocketpacket.core.UpdateCheck;
 import com.bubsgarage.pocketpacket.core.UpdateDownload;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
+import com.bubsgarage.pocketpacket.core.AprsRegions;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
 import com.bubsgarage.pocketpacket.core.GatewayList;
@@ -346,6 +347,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     refreshHeaderOnly();
                 }
                 renderFooter();
+                checkAprsRegion();
             }
             handler.postDelayed(this, 1000);
         }
@@ -492,6 +494,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("stations")) buildStations(rows, imgs);
         else if (screen.equals("gateways")) buildGateways(rows, imgs);
         else if (screen.equals("gwfind")) buildGwFind(rows, imgs);
+        else if (screen.equals("gwfreq")) buildGwFreq(rows, imgs);
         else if (screen.startsWith("gw:")) buildGwDetail(rows, imgs, screen.substring(3));
         else if (screen.equals("heard")) buildHeard(rows, imgs);
         else if (screen.startsWith("heardst:")) buildHeardStation(rows, imgs, screen.substring(8));
@@ -503,6 +506,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.startsWith("aprsst:")) buildAprsStation(rows, imgs, screen.substring(7));
         else if (screen.equals("aprsmsg")) buildAprsMessages(rows, imgs);
         else if (screen.startsWith("chat:")) buildChat(rows, imgs, screen.substring(5));
+        else if (screen.equals("aprsfreq")) buildAprsFreq(rows, imgs);
         else if (screen.equals("aprssym")) buildSymbols(rows, imgs);
         else if (screen.startsWith("wlbox:")) buildWlBox(rows, imgs, screen.substring(6));
         else if (screen.startsWith("wlmsg:")) buildWlMessage(rows, imgs, screen.substring(6));
@@ -2558,6 +2562,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     static final String KEY_FGRID = "findGrid";      // grid square to search from; blank = this phone's GPS
     static final String KEY_FLAST = "findLast";      // where the GPS last put us: "lat,lon,millis"
+    static final String KEY_FFREQ = "findFreq";      // only show gateways on this frequency, in Hz; 0 = all
+    private static final int FREQ_MILES = 100;       // the filter page lists the frequencies used this close
     private static final String GW_FILE = "gateways.txt";
     private static final int FIND_PAGE = 25;
     private static final long FIND_FRESH = 10 * 60_000L;
@@ -2768,8 +2774,12 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     + (findLm != null ? ", updating ..." : old > FIND_FRESH ? ", " + shortAge(old) + " ago" : "");
         }
         kv(c, "FROM", from, at == null ? ALERT : HOT);
+        final long only = prefs.getLong(KEY_FFREQ, 0);
+        kv(c, "SHOWING", only > 0 ? "only " + GatewayList.mhz(only) + " MHz" : "all frequencies", only > 0 ? ALERT : SEC0);
         if (list != null) kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", SEC0);
         c.add(new TermView.Row().noPress());
+        c.add(button("Filter by frequency", HOT, () -> go("gwfreq")));
+        if (only > 0) c.add(button("Show all frequencies", SEC0, () -> filterFrequency(0)));
         c.add(button(grid.isEmpty() ? "Refresh my GPS position" : "Use my GPS position", SEC0, () -> {
             prefs.edit().remove(KEY_FGRID).apply();
             gwShow = FIND_PAGE;
@@ -2790,14 +2800,15 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             }
             c.add(new TermView.Row().noPress());
         } else {
-            String key = at[0] + "," + at[1];
-            if (gwNear == null || !key.equals(gwNearAt)) {
-                gwNear = list.near(at[0], at[1]);
-                gwNearAt = key;
+            List<GatewayList.Near> shown = GatewayList.onFrequency(nearFrom(list, at), only);
+            if (shown.isEmpty()) {
+                for (String l : wrap("No gateway in the list is on " + GatewayList.mhz(only) + " MHz.", W)) {
+                    c.add(new TermView.Row().add(l, ALERT).noPress());
+                }
             }
             List<TermSession.Target> saved = gateways();
-            int n = Math.min(gwShow, gwNear.size());
-            for (GatewayList.Near x : gwNear.subList(0, n)) {
+            int n = Math.min(gwShow, shown.size());
+            for (GatewayList.Near x : shown.subList(0, n)) {
                 final GatewayList.Gateway g = x.gw;
                 TermView.Row r1 = new TermView.Row().add(pad(g.call, 11), STN, true)
                         .add(pad(g.mhz(), 10), HOT)
@@ -2813,7 +2824,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 c.add(r2);
             }
             c.add(new TermView.Row().noPress());
-            if (n < gwNear.size()) c.add(button("Show more (" + n + " of " + gwNear.size() + ")", HOT, () -> {
+            if (n < shown.size()) c.add(button("Show more (" + n + " of " + shown.size() + ")", HOT, () -> {
                 gwShow += FIND_PAGE;
                 render(false);
             }));
@@ -2826,6 +2837,68 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         }
         c.add(new TermView.Row().noPress());
         frame(rows, c);
+    }
+
+    /** Every gateway sorted from this spot, worked out once for each position and list. */
+    private List<GatewayList.Near> nearFrom(GatewayList list, double[] at) {
+        String key = at[0] + "," + at[1];
+        if (gwNear == null || !key.equals(gwNearAt)) {
+            gwNear = list.near(at[0], at[1]);
+            gwNearAt = key;
+        }
+        return gwNear;
+    }
+
+    private void filterFrequency(long hz) {
+        prefs.edit().putLong(KEY_FFREQ, hz).apply();
+        gwShow = FIND_PAGE;
+        if (screen.equals("gwfreq") && !stack.isEmpty()) screen = stack.pop();
+        render(true);
+    }
+
+    /** Pick the frequency to show: the ones in use close by, or type one. */
+    private void buildGwFreq(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "FILTER BY FREQUENCY", "Tap the one to show");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final long only = prefs.getLong(KEY_FFREQ, 0);
+        c.add(button("All frequencies", only > 0 ? SEC0 : HOT, () -> filterFrequency(0)));
+        c.add(button("Type a frequency", SEC0, this::typeFrequency));
+        c.add(new TermView.Row().noPress());
+        GatewayList list = gatewayList();
+        String grid = prefs.getString(KEY_FGRID, "");
+        double[] at = grid.isEmpty() ? lastPosition() : GatewayList.gridCenter(grid);
+        if (list != null && at != null) {
+            java.util.Map<Long, Integer> used = GatewayList.frequencies(nearFrom(list, at), FREQ_MILES);
+            c.add(new TermView.Row().add(used.isEmpty() ? "No gateways within " + FREQ_MILES + " miles"
+                    : "In use within " + FREQ_MILES + " miles:", DIM).noPress());
+            for (java.util.Map.Entry<Long, Integer> e : used.entrySet()) {
+                final long hz = e.getKey();
+                boolean on = hz == only;
+                TermView.Row r = new TermView.Row().add(on ? " ► " : "   ", HOT)
+                        .add(pad(GatewayList.mhz(hz) + " MHz", 16), on ? HOT : STN)
+                        .add(e.getValue() + (e.getValue() == 1 ? " gateway" : " gateways"), SUB, false);
+                r.tap = col -> filterFrequency(hz);
+                r.pressTok = SEC0;
+                c.add(r);
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void typeFrequency() {
+        long cur = prefs.getLong(KEY_FFREQ, 0);
+        textDialog("SHOW ONE FREQUENCY", "In MHz, for example 145.050. Blank shows every frequency.",
+                cur > 0 ? GatewayList.mhz(cur) : "", false, false, v -> {
+                    long hz = v.isEmpty() ? 0 : GatewayList.parseMhz(v);
+                    if (hz < 0) {
+                        showMessage("Type a VHF or UHF packet frequency in MHz, like 145.050", ALERT);
+                        return false;
+                    }
+                    filterFrequency(hz);
+                    return true;
+                });
     }
 
     private void editFindGrid() {
@@ -3730,7 +3803,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         });
         boolean bat = batteryOk();
         setupStep(c, 5, "Battery", bat ? "unrestricted  ✓" : "tap to fix", bat, this::fixBattery);
-        setupStep(c, 6, "Mode", aprsMode() ? "APRS (144.390)" : "Packet terminal", true, () -> {
+        setupStep(c, 6, "Mode", aprsMode() ? "APRS (" + aprsMhz() + ")" : "Packet terminal", true, () -> {
             toggleMode();
             render(false);
         });
@@ -3869,12 +3942,148 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         // a running monitor picks up the new foreground type (GPS with the screen off)
         if (PacketMonitor.get().isRunning()) MonitorService.start(this);
         render(true);
-        showMessage(aprs ? "APRS mode. Tune the radio to 144.390" : "Packet mode. Tune the radio to your node (145.050)", HOT);
+        showMessage(aprs ? "APRS mode. Tune the radio to " + aprsMhz() : "Packet mode. Tune the radio to your node (145.050)", HOT);
         if (remind) frequencyReminder(aprs);
+    }
+
+    // ---------------------------------------------------------------- the APRS frequency where we are
+
+    static final String KEY_AFREQ = "aprsFreq";          // picked by hand, in Hz; 0 = automatic
+    static final String KEY_AFREQ_TOLD = "aprsFreqTold"; // the one the user was last told to tune to
+    static final String KEY_COUNTRY = "lastCountry";     // the last country the mobile network gave
+    private static final long COUNTRY_EVERY = 10_000;
+    private String netCountry = "";                      // the mobile network's country right now, or ""
+    private long netCountryAt = -COUNTRY_EVERY;
+
+    /** The country of the mobile network the phone is on (the visited one when roaming). Needs no permission. */
+    private String networkCountry() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - netCountryAt < COUNTRY_EVERY) return netCountry;
+        netCountryAt = now;
+        android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) getSystemService(TELEPHONY_SERVICE);
+        String c = tm == null ? "" : tm.getNetworkCountryIso();
+        netCountry = AprsRegions.isCountry(c) ? c.trim().toUpperCase(Locale.US) : "";
+        if (!netCountry.isEmpty() && !netCountry.equals(prefs.getString(KEY_COUNTRY, ""))) {
+            prefs.edit().putString(KEY_COUNTRY, netCountry).apply();
+        }
+        return netCountry;
+    }
+
+    /** The APRS frequency from the phone's position (the beacon's, or the gateway finder's under a day old), or 0. */
+    private long positionHz() {
+        android.location.Location l = here();
+        if (l != null) return AprsRegions.forPosition(l.getLatitude(), l.getLongitude());
+        double[] p = lastPosition();
+        return p == null || System.currentTimeMillis() - p[2] > 86_400_000L ? 0 : AprsRegions.forPosition(p[0], p[1]);
+    }
+
+    /** With no network and no clear position: the last network's country, else the phone's own region setting. */
+    private String fallbackCountry() {
+        String c = prefs.getString(KEY_COUNTRY, "");
+        if (c.isEmpty()) c = Locale.getDefault().getCountry();
+        return AprsRegions.isCountry(c) ? c : "US";
+    }
+
+    private long autoAprsHz() {
+        String c = networkCountry();
+        if (!c.isEmpty()) return AprsRegions.forCountry(c);
+        long hz = positionHz();
+        return hz > 0 ? hz : AprsRegions.forCountry(fallbackCountry());
+    }
+
+    private long aprsHz() {
+        long set = prefs.getLong(KEY_AFREQ, 0);
+        return set > 0 ? set : autoAprsHz();
+    }
+
+    private String aprsMhz() {
+        return GatewayList.mhz(aprsHz());
+    }
+
+    /** Where the frequency comes from: "Germany", "this area", "set by hand". */
+    private String aprsWhere() {
+        if (prefs.getLong(KEY_AFREQ, 0) > 0) return "set by hand";
+        String c = networkCountry();
+        if (c.isEmpty()) {
+            if (positionHz() > 0) return "this area";
+            c = fallbackCountry();
+        }
+        return new Locale("", c).getDisplayCountry(Locale.US);
+    }
+
+    /** In APRS mode, says so when the phone turns up somewhere with a different APRS frequency. */
+    private void checkAprsRegion() {
+        if (!aprsMode() || prefs.getLong(KEY_AFREQ, 0) > 0) return;
+        if (networkCountry().isEmpty() && positionHz() == 0) return;         // only a guess: don't interrupt for it
+        long hz = autoAprsHz(), told = prefs.getLong(KEY_AFREQ_TOLD, 0);
+        if (hz == told) return;
+        // nobody told yet (first run of this version): the app always said 144.390 before
+        if (told == 0 && hz == AprsRegions.NORTH_AMERICA) prefs.edit().putLong(KEY_AFREQ_TOLD, hz).apply();
+        else frequencyReminder(true);
+    }
+
+    private void buildAprsFreq(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "APRS FREQUENCY", "It's different around the world");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final long set = prefs.getLong(KEY_AFREQ, 0);
+        kv(c, "TUNE TO", aprsMhz() + " MHz", HOT);
+        kv(c, "FOR", aprsWhere(), SEC0);
+        c.add(new TermView.Row().noPress());
+        c.add(freqChoice(set == 0, "Automatic (by country or position)", 0));
+        boolean listed = set == 0;
+        for (AprsRegions.Area a : AprsRegions.AREAS) {
+            c.add(freqChoice(a.hz == set, GatewayList.mhz(a.hz) + " MHz", a.hz));
+            for (String l : wrap(a.places, W - 4)) {
+                TermView.Row r = new TermView.Row().add("    " + l, DIM, false);
+                r.tap = col -> setAprsFreq(a.hz);
+                r.pressTok = SEC0;
+                c.add(r);
+            }
+            if (a.hz == set) listed = true;
+        }
+        if (!listed) c.add(freqChoice(true, GatewayList.mhz(set) + " MHz (typed in)", set));
+        c.add(new TermView.Row().noPress());
+        c.add(button("Type a frequency", SEC0, () -> textDialog("APRS FREQUENCY",
+                "The 2 m frequency APRS uses where you are, in MHz. Blank goes back to automatic.",
+                set > 0 ? GatewayList.mhz(set) : "", false, false, v -> {
+                    long hz = v.isEmpty() ? 0 : GatewayList.parseMhz(v);
+                    if (hz < 0) {
+                        showMessage("Type it in MHz, like 144.800", ALERT);
+                        return false;
+                    }
+                    setAprsFreq(hz);
+                    return true;
+                })));
+        c.add(new TermView.Row().noPress());
+        String cc = networkCountry();
+        boolean guess = set == 0 && (cc.isEmpty() ? positionHz() == 0 : !AprsRegions.named(cc));
+        for (String l : wrap((guess ? "This one is a best guess for where you are: check it with local hams. " : "")
+                + "PocketPacket tells you the frequency; you set the radio. Check your country's band plan before "
+                + "you transmit somewhere new.", W)) {
+            c.add(new TermView.Row().add(l, guess ? ALERT : DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private TermView.Row freqChoice(boolean on, String name, long hz) {
+        TermView.Row r = new TermView.Row().add(on ? "[x] " : "[ ] ", on ? HOT : SEC0).add(name, on ? HOT : STN, on);
+        r.tap = col -> setAprsFreq(hz);
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private void setAprsFreq(long hz) {
+        prefs.edit().putLong(KEY_AFREQ, hz).apply();
+        prefs.edit().putLong(KEY_AFREQ_TOLD, aprsHz()).apply();
+        render(false);
+        showMessage("APRS: tune the radio to " + aprsMhz() + " MHz", HOT);
     }
 
     /** A pop-up that's hard to miss: the radio has to be retuned after switching modes. */
     private void frequencyReminder(boolean aprs) {
+        if (aprs) prefs.edit().putLong(KEY_AFREQ_TOLD, aprsHz()).apply();
         final Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(false);
@@ -3898,10 +4107,11 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 .add(badge, aprs ? LOGO1 : STN, true, true));
         body.add(new TermView.Row());
         body.add(boxCenter("Tune your radio to", SUB, false, inner));
-        body.add(boxCenter(aprs ? " 144.390 MHz " : " YOUR NODE'S FREQUENCY ", HOT, true, inner));
+        body.add(boxCenter(aprs ? " " + aprsMhz() + " MHz " : " YOUR NODE'S FREQUENCY ", HOT, true, inner));
         body.add(new TermView.Row());
         String why = aprs
-                ? "That's the North American APRS frequency. Beacons and messages go out on whatever "
+                ? (prefs.getLong(KEY_AFREQ, 0) > 0 ? "That's the APRS frequency you picked." : "That's the APRS frequency for "
+                  + aprsWhere() + ".") + " Beacons and messages go out on whatever "
                   + "the radio is tuned to."
                 : "Most packet nodes are between 145.010 and 145.090 (145.050 is common). The terminal "
                   + "and Winlink use whatever the radio is tuned to.";
@@ -3924,7 +4134,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         List<TermView.Row> br = new ArrayList<>();
         br.add(new TermView.Row().noPress());
         TermView.Row ok = new TermView.Row().add(" ► ", HOT)
-                .add(aprs ? "[ DONE: RADIO IS ON 144.390 ]" : "[ DONE: RADIO IS ON MY NODE ]", HOT);
+                .add(aprs ? "[ DONE: RADIO IS ON " + aprsMhz() + " ]" : "[ DONE: RADIO IS ON MY NODE ]", HOT);
         ok.tap = c -> d.dismiss();
         TermView.Row back = new TermView.Row().add(" ► ", HOT)
                 .add("[ OOPS, SWITCH BACK TO " + (aprs ? "PACKET" : "APRS") + " ]", DIM);
@@ -3933,6 +4143,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             toggleMode(false);
         };
         br.add(ok);
+        if (aprs) {
+            TermView.Row pick = new TermView.Row().add(" ► ", HOT).add("[ OTHER REGION OR FREQUENCY ]", SEC0);
+            pick.tap = c -> {
+                d.dismiss();
+                go("aprsfreq");
+            };
+            br.add(pick);
+        }
         br.add(back);
         buttons.setTheme(theme, false);
         buttons.setContent(br, null);
@@ -4007,6 +4225,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         AprsEngine a = PacketMonitor.get().aprs;
         st.add(label("APRS").add(a.stations.size() + " stations", SEC0, false)
                 .add("  ·  " + a.messenger.unread() + " new msg", a.messenger.unread() > 0 ? ALERT : SEC0, false));
+        st.add(label("FREQ").add(aprsMhz() + " MHz", HOT).add("  ·  " + fit(aprsWhere(), 14), SUB, false));
         String g = a.gpsState();
         boolean good = g.startsWith("±") || g.equals("fix") || g.equals("fixed");
         st.add(label("GPS").add(g, good ? HOT : g.equals("searching") ? STN : DIM));
@@ -4136,11 +4355,13 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         pageHeader(rows, imgs, "APRS STATIONS", "Heard on the air, newest first");
         List<TermView.Row> c = new ArrayList<>();
         c.add(new TermView.Row().noPress());
+        c.add(button("APRS frequency: " + aprsMhz() + " MHz", SEC0, () -> go("aprsfreq")));
+        c.add(new TermView.Row().noPress());
         List<AprsStations.Station> list = a.stations.all();
         android.location.Location me = here();
         if (list.isEmpty()) {
             for (String l : wrap(PacketMonitor.get().isRunning()
-                    ? "Nothing heard yet. Is the radio on 144.390 with squelch at 0?"
+                    ? "Nothing heard yet. Is the radio on " + aprsMhz() + " with squelch at 0?"
                     : "Start the monitor (MONITOR 1) to hear stations.", W)) {
                 c.add(new TermView.Row().add(l, DIM).noPress());
             }
@@ -4702,6 +4923,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             case "btsettings": openBtSettings(); break;
             case "loc": requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC); break;
+            case "aprsfreq": go("aprsfreq"); break;
             case "aprsmode": if (!aprsMode()) toggleMode(); break;
             case "term": go("term"); break;
             case "github": openUrl(GITHUB); break;
@@ -4741,7 +4963,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 boolean ok = g.startsWith("±") || g.equals("fix");
                 out.add(new Check("GPS", g, ok ? ST_OK : ST_INFO, null));
             }
-            out.add(new Check("Radio frequency", "144.390 MHz", ST_INFO, null));
+            out.add(new Check("Radio frequency", aprsMhz() + " MHz", ST_INFO, null));
         }
         return out;
     }

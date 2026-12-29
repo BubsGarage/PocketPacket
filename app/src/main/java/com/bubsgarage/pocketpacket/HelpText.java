@@ -188,7 +188,7 @@ final class HelpText {
             "1. On the radio: General Settings → KISS TNC → on. Leave Digital Mode OFF.",
             "2. Fully close the BTECH UV Programmer app (Android Settings → Apps → Force stop). The radio talks to one app at a time.",
             "3. Turn off the radio's own location sharing / APRS beacons.",
-            "4. Put the packet frequency on the main channel (A), and keep dual watch off 144.390.",
+            "4. Put the packet frequency on the main channel (A), and keep dual watch off the APRS frequency.",
             "5. RADIO 8: Bluetooth TNC. RADIO 9: pick the radio (it's BLE, no pairing needed).",
             "! If the radio jumps to the APRS frequency when you transmit, its Digital Mode or location sharing is on.",
             "- To use the BTECH app again, turn KISS TNC off and reopen the app.",
@@ -214,6 +214,8 @@ final class HelpText {
             "# FINDING A GATEWAY",
             "- WINLINK 7, Find gateways near me: nearest first, from the phone's GPS or a grid square you "
                     + "type. Each one shows its frequency, distance, direction and when it was last reported.",
+            "- Filter by frequency shows only one frequency: tap one that's in use within 100 miles, or type "
+                    + "your own. It stays set until you tap Show all frequencies.",
             "- Only gateways PocketPacket can call are listed: 1200 baud packet, on VHF or UHF, open to "
                     + "everyone. VARA, ARDOP, Pactor and 9600 baud gateways are left out.",
             "- Tap one to save it to your gateways or to connect. PocketPacket shows the frequency and "
@@ -269,7 +271,8 @@ final class HelpText {
                     + "Same DigiRig (or Bluetooth TNC), same radio.",
             "",
             "# GETTING ON THE AIR",
-            "1. Tune the radio to 144.390 MHz (the North American APRS frequency). Squelch 0, VOX off, "
+            "1. Tune the radio to your region's APRS frequency: 144.390 MHz in North America, 144.800 in Europe. "
+                    + "PocketPacket works out the right one and shows it as FREQ in STATUS. Squelch 0, VOX off, "
                     + "same as for packet.",
             "2. Tap MODE on the main screen to switch to APRS. Allow location when asked.",
             "3. Check APRS 7 (your APRS call). It starts as your terminal call, for example N0CALL-7. "
@@ -280,6 +283,13 @@ final class HelpText {
                     + "status, weather, or the message text.",
             "5. Tap Beacon now (APRS 3) to send your position. Look yourself up on aprs.fi to see if "
                     + "a digipeater or iGate heard you.",
+            "",
+            "# THE FREQUENCY WHERE YOU ARE",
+            "- PocketPacket goes by the country of the mobile network your phone is on, or your position when "
+                    + "there's no network. If you travel somewhere with a different APRS frequency, it tells you.",
+            "- To pick one yourself, open APRS 1 and tap APRS frequency.",
+            "- It doesn't retune the radio. Do that by hand.",
+            "@aprsfreq|APRS frequency",
             "",
             "# BEACONS",
             "- SMART (the default) beacons every 30 minutes when you're still, more often the faster "
@@ -308,8 +318,8 @@ final class HelpText {
                     + "them for its test marker.",
             "",
             "# PACKET AND APRS",
-            "The terminal still works in APRS mode, but APRS is on 144.390 and your node is on "
-                    + "145.050, so you'll want packet mode for the terminal. Switching modes doesn't "
+            "The terminal still works in APRS mode, but APRS and your node are on "
+                    + "different frequencies, so you'll want packet mode for the terminal. Switching modes doesn't "
                     + "retune the radio. Do that by hand.",
             "",
             "@help:radio|Radio & DigiRig setup",

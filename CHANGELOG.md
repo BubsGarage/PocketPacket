@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10
+- APRS frequency by region: PocketPacket now shows the APRS frequency for where you are (144.390 in North
+  America, 144.800 in Europe, 145.175 in Australia and so on) instead of always 144.390. It goes by the
+  mobile network's country, or your position when there's no network, and tells you if it changes while
+  you travel. APRS 1, APRS frequency picks one by hand.
+- Find a gateway: Filter by frequency. Tap one of the frequencies in use within 100 miles (with how many
+  gateways are on it) or type your own, and only those gateways are listed, nearest first.
+
 ## 1.9
 - Find a Winlink gateway: WINLINK 7, Find gateways near me. Lists the packet gateways PocketPacket can
   call, nearest first, from the phone's GPS or a grid square you type, with frequency, distance, direction
