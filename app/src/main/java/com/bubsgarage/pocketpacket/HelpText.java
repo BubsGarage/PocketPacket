@@ -198,8 +198,9 @@ final class HelpText {
                     + "frequency. In APRS mode it offers your region's APRS frequency. It shows what will change and "
                     + "does nothing until you say yes.",
             "- Nothing is transmitted until the radio reads back the right frequency.",
-            "- The radio takes one Bluetooth link at a time, so packet stops for a few seconds while the frequency is "
-                    + "set. Don't change the radio's channel during a session: PocketPacket can't see that.",
+            "- PocketPacket connects to the UV-Pro over Bluetooth LE, where packet and tuning share one connection. If "
+                    + "that isn't possible, packet stops for a few seconds while the frequency is set, and the pop-up "
+                    + "says not to change the channel during a session.",
             "- It switches the radio to a saved channel on that frequency (FM, simplex, no tone), in this group or "
                     + "another one it has seen. If there isn't one, it saves one in an empty spot, named like PKT145.050, "
                     + "and that one stays. Channels you have are never changed.",

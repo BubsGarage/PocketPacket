@@ -63,7 +63,8 @@ as a DigiRig: squelch 0, VOX off.
 4. In PocketPacket: **RADIO 8** → Bluetooth TNC, **RADIO 9** → pick the radio.
 
 PocketPacket can then tune the UV-PRO for you: see **Automatic tuning** in the app's Bluetooth help.
-The radio takes one Bluetooth link at a time, so packet stops for a few seconds while the frequency is set.
+Packet and tuning share one Bluetooth LE connection when the radio allows it; if not, packet stops for a few
+seconds while the frequency is set.
 It turns dual watch and scan off while it's using the radio. If the connection drops, the radio stays on
 that frequency until you connect again, and then goes back how it was.
 

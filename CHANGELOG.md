@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3
+- UV-Pro: packet and tuning now share one Bluetooth LE connection when the radio allows it. Packet no longer has
+  to stop for tuning, and PocketPacket notices if the radio is moved or takes a packet without transmitting it.
+- Fixes "couldn't turn on the radio's answers (status 133)": two Bluetooth steps could overlap. A refused step
+  is now tried again too.
+- The tuning log shows which way the radio was connected and what services it offers.
+
 ## 2.0.2
 - UV-Pro tuning now switches the radio to a saved channel instead of a typed-in frequency, because the radio
   doesn't transmit packets on a typed-in one. It looks for a channel on the right frequency (FM, simplex, no

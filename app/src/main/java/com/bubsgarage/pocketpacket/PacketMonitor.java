@@ -424,6 +424,12 @@ public final class PacketMonitor {
 
     private volatile boolean closing;               // stopping, but the Bluetooth link is still open
 
+    /** The control service, when it's on the connection KISS is using. Null otherwise. */
+    RadioControl sharedControl() {
+        BtTnc t = tnc;
+        return t instanceof BtTnc.Ble && ((BtTnc.Ble) t).controlUp() ? new RadioControl((BtTnc.Ble) t) : null;
+    }
+
     android.bluetooth.BluetoothDevice tncDevice() {
         BtTnc t = tnc;
         return t == null ? null : t.device();
@@ -1037,7 +1043,6 @@ public final class PacketMonitor {
         sampleRate = 0;
         final RadioTune tune = RadioTune.isUvPro(btName) ? RadioTune.get(ctx) : null;
         turn = RUN;
-        if (tune != null) tune.beforeOpen(btAddr);      // puts the radio back first if a drop left it tuned
         postStatus("Connecting to Bluetooth TNC " + name + " ...", true);
         final boolean[] lost = {false};
         final BtTnc.Listener ears = new BtTnc.Listener() {
@@ -1053,9 +1058,16 @@ public final class PacketMonitor {
         };
         final String at = btAddr;
         final boolean le = btLe;
-        BtTnc.Result r = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
+        // A UV-Pro: one BLE connection for packet and tuning, if it can be had
+        BtTnc.Result r = tune == null ? null : BtTnc.openBoth(ctx, at, ears, step -> postStatus(step, true));
+        if (r != null && running) tnc = r.tnc;
+        // puts the radio back before anything is sent, if a drop left it tuned
+        if (tune != null && running) tune.beforeOpen(at);
+        if (r == null && running) r = BtTnc.open(ctx, at, name, le, ears, step -> postStatus(step, true));
+        if (r == null) r = new BtTnc.Result(null, "stopped");
         if (r.tnc == null || !running) {
             if (r.tnc != null) r.tnc.close();
+            tnc = null;
             running = false;
             String why = r.error == null ? "stopped" : r.error;
             failPending(why);

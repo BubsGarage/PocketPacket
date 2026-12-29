@@ -54,6 +54,10 @@ abstract class BtTnc {
     static final UUID NUS_SERVICE = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
     static final UUID NUS_RX = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");    // phone writes
     static final UUID NUS_TX = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");    // device notifies
+    // The UV-Pro's control service (documented by benlink). On BLE it's on the same connection as KISS.
+    static final UUID CONTROL = UUID.fromString("00001100-d102-11e1-9b23-00025b00a5a5");
+    static final UUID CONTROL_TX = UUID.fromString("00001101-d102-11e1-9b23-00025b00a5a5");    // phone writes
+    static final UUID CONTROL_RX = UUID.fromString("00001102-d102-11e1-9b23-00025b00a5a5");    // radio answers
     static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     interface Listener {
@@ -184,6 +188,67 @@ abstract class BtTnc {
             if (cancels.get() != mark) return new Result(null, "stopped");
         }
         return new Result(null, err1 + (err2 != null ? " / BLE: " + err2 : ""));
+    }
+
+    /**
+     * A UV-Pro over BLE, where one connection carries both KISS and the control service, so it can be tuned while
+     * packet is running. Null when it can't be had that way; the caller then connects as usual.
+     */
+    static Result openBoth(Context c, String address, Listener l, Progress p) {
+        BluetoothAdapter a = adapter(c);
+        if (a == null || !a.isEnabled()) return null;
+        int mark = cancels.get();
+        try {
+            for (int i = 0; i < 2; i++) {
+                p.step("Looking for the radio ...");
+                BluetoothDevice d = RadioControl.find(a, address, 6000);
+                if (d == null) {
+                    RadioTune.log("one link for both: the radio isn't in the scan");
+                    return null;
+                }
+                if (cancels.get() != mark) return null;
+                p.step("Connecting to the radio ...");
+                Ble b = new Ble(c, d, l);
+                b.wantControl = true;
+                b.fresh = i > 0;
+                connecting = b;
+                String err = b.connect();
+                if (cancels.get() != mark) {
+                    b.close();
+                    return null;
+                }
+                boolean kiss = err == null && !b.kind().startsWith("BLE serial"), there = b.controlUp();
+                // turning its answers on can look fine and still not work, so ask it something (4 = radio info)
+                boolean answers = kiss && there && new RadioControl(b).ask(4, new byte[]{3}) != null;
+                RadioTune.log("one link for both: " + (answers ? "yes (" + b.kind() + ")" : err != null ? err
+                        : !kiss ? "no KISS over BLE" : !there ? "no control service" : "the radio doesn't answer"));
+                if (answers) return new Result(b, null);
+                b.close();
+                SystemClock.sleep(1500);
+                if (err == null && !(kiss && there)) return null;   // connected, but it isn't there: no use trying again
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (SecurityException e) {
+            RadioTune.log("one link for both: no Bluetooth permission");
+        } finally {
+            connecting = null;
+        }
+        return null;
+    }
+
+    /**
+     * Android remembers a device's services, and the UV-Pro's change when KISS is turned on or off. This makes it
+     * look again. Not a public call, so it may do nothing on some phones.
+     */
+    static void forgetServices(BluetoothGatt g) {
+        try {
+            Object ok = g.getClass().getMethod("refresh").invoke(g);
+            RadioTune.log("services forgotten: " + ok);
+            SystemClock.sleep(400);
+        } catch (Exception e) {
+            RadioTune.log("services can't be forgotten on this phone");
+        }
     }
 
     private static Result openLe(Context c, BluetoothAdapter a, BluetoothDevice plain, String address, String name,
@@ -365,8 +430,45 @@ abstract class BtTnc {
         private final CountDownLatch ready = new CountDownLatch(1);
         private volatile String failure;
         private volatile String stage = "connecting";     // how far it got, for the error text
-        private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
+        /** One write waiting its turn. */
+        private static final class Op {
+            final BluetoothGattCharacteristic ch;
+            final byte[] data;
+            final CountDownLatch done;           // null for packets: nobody waits for those
+
+            Op(BluetoothGattCharacteristic ch, byte[] data, CountDownLatch done) {
+                this.ch = ch;
+                this.data = data;
+                this.done = done;
+            }
+        }
+
+        private final ArrayDeque<Op> queue = new ArrayDeque<>();
         private boolean writing;
+        private Op current;
+
+        // ---- the control service on the same connection (openBoth only)
+        private boolean wantControl;
+        private boolean fresh;               // don't trust the services Android remembers
+        private BluetoothGattCharacteristic ctlTx, ctlRx;
+        private volatile boolean ctlUp;
+        private int ctlTries;
+        final java.util.concurrent.LinkedBlockingQueue<byte[]> ctlIn = new java.util.concurrent.LinkedBlockingQueue<>();
+
+        boolean controlUp() {
+            return open && ctlUp;
+        }
+
+        /** Sends one control message and waits until it has gone out. */
+        boolean writeControl(byte[] msg) throws InterruptedException {
+            if (!controlUp()) return false;
+            CountDownLatch done = new CountDownLatch(1);
+            synchronized (this) {
+                queue.addFirst(new Op(ctlTx, msg, done));    // ahead of packets that are waiting
+                writeNext();
+            }
+            return done.await(3000, TimeUnit.MILLISECONDS) && open;
+        }
 
         Ble(Context c, BluetoothDevice d, Listener l) {
             super(l);
@@ -428,6 +530,7 @@ abstract class BtTnc {
             public void onMtuChanged(BluetoothGatt g, int m, int status) {
                 if (status == BluetoothGatt.GATT_SUCCESS) mtu = m;
                 stage = "reading its services";
+                if (fresh) forgetServices(g);
                 g.discoverServices();
             }
 
@@ -437,39 +540,94 @@ abstract class BtTnc {
                     fail("BLE service discovery failed (" + status + ")");
                     return;
                 }
+                if (wantControl) {
+                    StringBuilder all = new StringBuilder("services:");
+                    for (BluetoothGattService s : g.getServices()) all.append(' ').append(s.getUuid().toString(), 0, 8);
+                    RadioTune.log(all.toString());
+                }
                 if (!pick(g)) {
                     fail("This BLE device has no KISS / serial service PocketPacket knows");
                     return;
+                }
+                if (wantControl) {
+                    BluetoothGattService s = g.getService(CONTROL);
+                    if (s != null) {
+                        ctlTx = s.getCharacteristic(CONTROL_TX);
+                        ctlRx = s.getCharacteristic(CONTROL_RX);
+                    }
                 }
                 stage = "turning on notifications";
                 g.setCharacteristicNotification(rxChar, true);
                 BluetoothGattDescriptor d = rxChar.getDescriptor(CCCD);
                 if (d == null) {          // some devices notify without a CCCD
-                    ready.countDown();
+                    startControl(g);
                     return;
                 }
                 byte[] v = (rxChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
                         ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                         : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
-                boolean ok;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    ok = g.writeDescriptor(d, v) == BluetoothGatt.GATT_SUCCESS;
-                } else {
-                    d.setValue(v);
-                    ok = g.writeDescriptor(d);
+                if (!turnOn(g, d, v)) fail("Couldn't turn on BLE notifications");
+            }
+
+            private boolean turnOn(BluetoothGatt g, BluetoothGattDescriptor d, byte[] v) {
+                if (Build.VERSION.SDK_INT >= 33) return g.writeDescriptor(d, v) == BluetoothGatt.GATT_SUCCESS;
+                d.setValue(v);
+                return g.writeDescriptor(d);
+            }
+
+            /** KISS is on; now the control service's answers, if we're after those. Packet works either way. */
+            private void startControl(BluetoothGatt g) {
+                if (!wantControl || ctlTx == null || ctlRx == null) {
+                    ready.countDown();
+                    return;
                 }
-                if (!ok) fail("Couldn't turn on BLE notifications");
+                stage = "turning on the radio's answers";
+                g.setCharacteristicNotification(ctlRx, true);
+                BluetoothGattDescriptor d = ctlRx.getDescriptor(CCCD);
+                if (d == null) {
+                    ctlUp = true;
+                    ready.countDown();
+                    return;
+                }
+                byte[] v = (ctlRx.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                        ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                        : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+                if (!turnOn(g, d, v)) controlFailed(g, -1);
+            }
+
+            private void controlFailed(BluetoothGatt g, int status) {
+                RadioTune.log("the radio's answers: status " + status + ", try " + (ctlTries + 1));
+                if (++ctlTries >= 4) {
+                    // Some radios say no here and answer all the same. RadioTuner's first question shows which it is.
+                    ctlUp = true;
+                    ready.countDown();
+                    return;
+                }
+                new Thread(() -> {
+                    SystemClock.sleep(700);
+                    if (failure == null) startControl(g);
+                }, "PocketPacket-ble-retry").start();
             }
 
             @Override
             public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
-                if (status == BluetoothGatt.GATT_SUCCESS) ready.countDown();
-                else fail("BLE notifications refused (" + status + ")");
+                if (ctlRx != null && d.getCharacteristic() != null && CONTROL_RX.equals(d.getCharacteristic().getUuid())) {
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        ctlUp = true;
+                        ready.countDown();
+                    } else {
+                        controlFailed(g, status);
+                    }
+                } else if (status == BluetoothGatt.GATT_SUCCESS) {
+                    startControl(g);
+                } else {
+                    fail("BLE notifications refused (" + status + ")");
+                }
             }
 
             @Override
             public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) {
-                decoder.feed(value, 0, value.length);           // Android 13+
+                heard(c, value);                                // Android 13+
             }
 
             @Override
@@ -477,13 +635,20 @@ abstract class BtTnc {
             public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
                 if (Build.VERSION.SDK_INT >= 33) return;          // handled above
                 byte[] v = c.getValue();
-                if (v != null) decoder.feed(v, 0, v.length);
+                if (v != null) heard(c, v);
+            }
+
+            private void heard(BluetoothGattCharacteristic c, byte[] v) {
+                if (ctlRx != null && CONTROL_RX.equals(c.getUuid())) ctlIn.offer(v.clone());
+                else decoder.feed(v, 0, v.length);
             }
 
             @Override
             public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
                 synchronized (Ble.this) {
                     writing = false;
+                    if (current != null && current.done != null) current.done.countDown();
+                    current = null;
                     writeNext();
                 }
             }
@@ -509,6 +674,7 @@ abstract class BtTnc {
                 String u = sv.getUuid().toString().toLowerCase();
                 // skip the standard Bluetooth services (generic access, device info, battery...)
                 if (u.startsWith("0000180") || u.startsWith("0000181")) continue;
+                if (CONTROL.equals(sv.getUuid())) continue;       // the UV-Pro's commands, not a serial port
                 BluetoothGattCharacteristic w = null, n = null;
                 for (BluetoothGattCharacteristic ch : sv.getCharacteristics()) {
                     int p = ch.getProperties();
@@ -534,7 +700,7 @@ abstract class BtTnc {
             for (int i = 0; i < kissBytes.length; i += chunk) {
                 byte[] part = new byte[Math.min(chunk, kissBytes.length - i)];
                 System.arraycopy(kissBytes, i, part, 0, part.length);
-                queue.add(part);
+                queue.add(new Op(txChar, part, null));
             }
             writeNext();
         }
@@ -547,21 +713,25 @@ abstract class BtTnc {
                 return;
             }
             if (writing || queue.isEmpty() || gatt == null) return;
-            byte[] part = queue.poll();
-            int type = (txChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+            Op op = queue.poll();
+            byte[] part = op.data;
+            BluetoothGattCharacteristic to = op.ch;
+            boolean answered = op.done != null && (to.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
+            int type = !answered && (to.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
                     ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                     : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
             boolean ok;
             if (Build.VERSION.SDK_INT >= 33) {
-                ok = gatt.writeCharacteristic(txChar, part, type) == BluetoothGatt.GATT_SUCCESS;
+                ok = gatt.writeCharacteristic(to, part, type) == BluetoothGatt.GATT_SUCCESS;
             } else {
-                txChar.setWriteType(type);
-                txChar.setValue(part);
-                ok = gatt.writeCharacteristic(txChar);
+                to.setWriteType(type);
+                to.setValue(part);
+                ok = gatt.writeCharacteristic(to);
             }
             writing = ok;
+            if (ok) current = op;
             if (!ok) {
-                queue.addFirst(part);           // GATT busy: try again shortly
+                queue.addFirst(op);           // GATT busy: try again shortly
                 new Thread(() -> {
                     try {
                         Thread.sleep(20);

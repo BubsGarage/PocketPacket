@@ -23,9 +23,9 @@ import java.util.concurrent.TimeUnit;
  * Automatic tuning for the BTECH UV-Pro while the monitor is connected to it over Bluetooth.
  *
  *  - Holds back everything PocketPacket would transmit until the radio is known to be on the right frequency.
- *  - The UV-Pro doesn't take the control link while the KISS link is open. So they take turns: the monitor lets go
- *    of the KISS link, the frequency is set and checked, and the KISS link comes back. A radio that does take both
- *    at once is found out on the first try; then it's also asked every few seconds if it's still on the frequency.
+ *  - Best is one BLE connection for both KISS and control (BtTnc.openBoth): the radio is then also asked every few
+ *    seconds if it's still on the frequency. If that can't be had, the links take turns: the monitor lets go of the
+ *    KISS link, the frequency is set and checked, and the KISS link comes back.
  *  - Puts the radio back a minute after the session ends, when the monitor stops, or when another HRL app takes
  *    the radio. After a dropped connection it does it as soon as the radio is connected again.
  *
@@ -156,7 +156,12 @@ final class RadioTune {
 
     /** The radio takes one Bluetooth link at a time (known after the first try). */
     boolean takesTurns() {
-        return prefs.getBoolean(KEY_TURNS + addr, false);
+        return prefs.getBoolean(KEY_TURNS + addr, false) && !shared();
+    }
+
+    /** Packet and control are on one connection: no taking turns, and the radio can be asked at any time. */
+    private boolean shared() {
+        return PacketMonitor.get().sharedControl() != null;
     }
 
     /** The KISS link is closed for a moment. */
@@ -278,7 +283,7 @@ final class RadioTune {
             return true;
         }, 70_000);
         opening = false;
-        SystemClock.sleep(800);                        // the radio needs a moment between links
+        if (!shared()) SystemClock.sleep(800);         // the radio needs a moment between links
         tell(err == null ? "The radio is back how it was (it had been left on " + on + ")"
                 : "Couldn't put the radio back from " + on + " yet: " + err, err != null);
     }
@@ -389,6 +394,11 @@ final class RadioTune {
         if (a.isEmpty() || !(m.tncOpen() || inTurn || opening || ending)) throw new java.io.IOException("not connected");
         if (ctl != null && ctl.up()) return new RadioTuner(ctl, journal(a), RadioTune::log);
         closeControl();
+        RadioControl both = m.sharedControl();
+        if (both != null) {
+            ctl = both;
+            return new RadioTuner(ctl, journal(a), RadioTune::log);
+        }
         // the monitor already has the radio; this makes sure no other HRL app does, like every new connection
         String other = RadioHandoff.claimQuietly(ctx, a, m.btName());
         if (other != null) throw new java.io.IOException(other);
@@ -397,7 +407,7 @@ final class RadioTune {
 
         if (m.tncOpen() && !takesTurns()) {
             BluetoothDevice d = m.tncDevice();
-            RadioControl c = new RadioControl();
+            RadioControl c = new RadioControl(false);
             String err = c.open(ctx, d != null ? d : ad.getRemoteDevice(a), 6);
             if (err == null) {
                 ctl = c;
@@ -416,14 +426,19 @@ final class RadioTune {
         RadioControl c = null;
         String err = null;
         for (int i = 0; i < 3; i++) {                  // like PocketRepeater: found in a scan. Its address as it is, second
-            Thread.sleep(1200);                        // the radio needs a moment before it can be found again
+            Thread.sleep(2000);                        // the radio needs a moment before it can be found again
             if (i > 0 && (hurry || ending && !takesTurns())) break;
             BluetoothDevice found = i == 1 ? null : RadioControl.find(ad, a, 8000);
             if (i == 2 && found == null) break;
             log("tuning link: try " + (i + 1) + (found != null ? ", found in the scan" : ", by address"));
-            c = new RadioControl();
-            err = c.open(ctx, found != null ? found : ad.getRemoteDevice(a), 12);
-            if (err == null) break;
+            c = new RadioControl(i > 0);
+            err = c.open(ctx, found != null ? found : ad.getRemoteDevice(a), 15);
+            if (err == null) {
+                if (c.ask(4, new byte[]{3}) != null) break;      // 4 = radio info: it's really listening
+                err = "the radio connected but didn't answer";
+                log(err);
+                c.close();
+            }
             c = null;
         }
         if (c == null) {

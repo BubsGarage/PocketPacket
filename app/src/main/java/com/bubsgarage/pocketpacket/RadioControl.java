@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The UV-Pro's command link (BLE): read and set the frequency. One question at a time.
- * Only RadioTune opens it, after RadioHandoff has got the radio. Blocking: never on the main thread.
+ * Either on the BLE connection that also carries KISS (the constructor with a host), or on one of its own, while the
+ * KISS link steps aside. Only RadioTune opens it, after RadioHandoff has got the radio. Blocking: never on the main thread.
  *
  * Adapted from PocketRepeater's RadioLink.java (Bub's Garage, MIT), cut down to what tuning needs. The service
  * and message layout are documented by benlink (Kyle Husmann, Apache-2.0); none of its code is used.
@@ -39,7 +40,10 @@ final class RadioControl implements RadioTuner.Port {
     private static final UUID INDICATE = UUID.fromString("00001102-d102-11e1-9b23-00025b00a5a5");
     private static final int WRITE_SETTINGS = 11, SET_REGION = 60;
 
-    private final LinkedBlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>();
+    private final LinkedBlockingQueue<byte[]> inbox;
+    private final BtTnc.Ble host;                      // null: a connection of our own
+    private final boolean fresh;
+    private volatile int onTries;                      // times we tried to turn the answers on
     private final CountDownLatch opened = new CountDownLatch(1);
     private volatile BluetoothGatt gatt;
     private volatile BluetoothGattCharacteristic out;
@@ -47,7 +51,22 @@ final class RadioControl implements RadioTuner.Port {
     private volatile boolean ready;
     private volatile String failure;
     private volatile String stage = "connecting";      // how far it got, for the message
+    private volatile long sizeAsked;                   // when the packet size was asked for
     private volatile boolean asked;                    // services asked for
+
+    /** fresh: don't trust the services Android remembers for this radio. */
+    RadioControl(boolean fresh) {
+        this.fresh = fresh;
+        host = null;
+        inbox = new LinkedBlockingQueue<>();
+    }
+
+    /** Uses the control service on the connection KISS is on. */
+    RadioControl(BtTnc.Ble host) {
+        fresh = false;
+        this.host = host;
+        inbox = host.ctlIn;
+    }
 
     /**
      * Looks for the radio in a BLE scan: by its address, or by name when it shows another address for BLE. Null when
@@ -103,10 +122,11 @@ final class RadioControl implements RadioTuner.Port {
         }
         if (gatt == null) return "Bluetooth didn't start the connection";
         long end = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < end && !opened.await(1500, TimeUnit.MILLISECONDS)) {
-            // some phones never answer the packet size request: carry on without it
+        while (System.currentTimeMillis() < end && !opened.await(500, TimeUnit.MILLISECONDS)) {
+            // Some phones never answer the packet size request: carry on without it. Not sooner than this: asking for
+            // the services while the packet size is still being agreed on makes the next step fail (status 133).
             BluetoothGatt g = gatt;
-            if (g != null && stage.equals("agreeing on packet size")) services(g);
+            if (g != null && sizeAsked > 0 && System.currentTimeMillis() - sizeAsked > 5000) services(g);
         }
         if (!ready) {
             String why = failure != null ? failure : "the radio didn't answer in time (" + stage + ")";
@@ -118,6 +138,7 @@ final class RadioControl implements RadioTuner.Port {
     }
 
     void close() {
+        if (host != null) return;                      // KISS is still using it
         ready = false;
         BluetoothGatt g = gatt;
         gatt = null;
@@ -133,6 +154,7 @@ final class RadioControl implements RadioTuner.Port {
         if (asked) return;
         asked = true;
         stage = "reading its services";
+        if (fresh) BtTnc.forgetServices(g);
         g.discoverServices();
     }
 
@@ -145,7 +167,7 @@ final class RadioControl implements RadioTuner.Port {
 
     @Override
     public boolean up() {
-        return ready;
+        return host != null ? host.controlUp() : ready;
     }
 
     @Override
@@ -158,12 +180,12 @@ final class RadioControl implements RadioTuner.Port {
         byte[] msg = RadioTuner.message(command, body);
         if (command == SET_REGION) {                  // never answered: RadioTuner watches the status instead
             RadioTune.log("> group " + body[0]);
-            if (ready) send(msg);
+            if (up()) send(msg);
             return null;
         }
         // some firmware never answers a settings write, and RadioTuner reads it back anyway
         int tries = command == WRITE_SETTINGS ? 1 : 2;
-        for (int t = 0; t < tries && ready; t++) {
+        for (int t = 0; t < tries && up(); t++) {
             inbox.clear();
             if (!send(msg)) continue;
             long end = System.currentTimeMillis() + (command == WRITE_SETTINGS ? 800 : 1500);
@@ -180,6 +202,7 @@ final class RadioControl implements RadioTuner.Port {
 
     @SuppressWarnings("deprecation")
     private boolean send(byte[] msg) throws InterruptedException {
+        if (host != null) return host.writeControl(msg);
         for (int tries = 0; tries < 20; tries++) {
             BluetoothGatt g = gatt;
             BluetoothGattCharacteristic ch = out;
@@ -213,6 +236,7 @@ final class RadioControl implements RadioTuner.Port {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 RadioTune.log("tuning link: connected");
                 stage = "agreeing on packet size";
+                sizeAsked = System.currentTimeMillis();
                 if (!g.requestMtu(247)) services(g);
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 ready = false;
@@ -233,6 +257,9 @@ final class RadioControl implements RadioTuner.Port {
         @Override
         @SuppressWarnings("deprecation")
         public void onServicesDiscovered(BluetoothGatt g, int status) {
+            StringBuilder all = new StringBuilder("services (status " + status + "):");
+            for (BluetoothGattService x : g.getServices()) all.append(' ').append(x.getUuid().toString(), 0, 8);
+            RadioTune.log(all.toString());
             BluetoothGattService s = g.getService(SERVICE);
             BluetoothGattCharacteristic in = s == null ? null : s.getCharacteristic(INDICATE);
             out = s == null ? null : s.getCharacteristic(WRITE);
@@ -240,6 +267,11 @@ final class RadioControl implements RadioTuner.Port {
                 fail("this radio can't be tuned over Bluetooth");
                 return;
             }
+            turnOn(g, in);
+        }
+
+        @SuppressWarnings("deprecation")
+        private void turnOn(BluetoothGatt g, BluetoothGattCharacteristic in) {
             stage = "turning on its answers";
             g.setCharacteristicNotification(in, true);
             BluetoothGattDescriptor d = in.getDescriptor(BtTnc.CCCD);
@@ -257,7 +289,32 @@ final class RadioControl implements RadioTuner.Port {
                 d.setValue(v);
                 ok = g.writeDescriptor(d);
             }
-            if (!ok) fail("couldn't turn on the radio's answers");
+            if (!ok) notOn(g, in, -1);
+        }
+
+        /** The radio said no: again after a moment, and in the end carry on without. */
+        private void notOn(BluetoothGatt g, BluetoothGattCharacteristic in, int status) {
+            int bond = BluetoothDevice.BOND_NONE;
+            try {
+                bond = g.getDevice().getBondState();
+            } catch (SecurityException ignored) {
+            }
+            RadioTune.log("the radio's answers: status " + status + ", try " + (onTries + 1) + ", "
+                    + (bond == BluetoothDevice.BOND_BONDED ? "paired" : bond == BluetoothDevice.BOND_BONDING ? "pairing" : "not paired"));
+            if (++onTries >= 4) {
+                // Some radios say no here and answer all the same. The first question shows which it is.
+                ready = true;
+                opened.countDown();
+                return;
+            }
+            new Thread(() -> {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (gatt == g && failure == null) turnOn(g, in);
+            }, "PocketPacket-ctl-retry").start();
         }
 
         @Override
@@ -266,7 +323,7 @@ final class RadioControl implements RadioTuner.Port {
                 ready = true;
                 opened.countDown();
             } else {
-                fail("couldn't turn on the radio's answers (status " + status + ")");
+                notOn(g, d.getCharacteristic(), status);
             }
         }
 

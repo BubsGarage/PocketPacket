@@ -3053,6 +3053,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private Runnable afterPermission = null;
+    private boolean askedScan = false;                  // once each time the app is opened
 
     private void withRadioNow(Runnable next) {
         if (PacketMonitor.get().tncOpen() && RadioTune.get(this).connected()) {
@@ -5757,6 +5758,14 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     }
 
     private void beginMonitorNow() {
+        if (canTune() && !btScanPermitted() && afterPermission == null && !askedScan) {
+            // one connection for packet and tuning is found with a scan. Refused is fine too: it connects as before
+            askedScan = true;
+            afterPermission = this::beginMonitorNow;
+            requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_TUNE);
+            return;
+        }
         applyRadioSettings();
         try {
             MonitorService.start(this);
