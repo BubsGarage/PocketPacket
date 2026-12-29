@@ -9,6 +9,13 @@ PocketPacket includes work from these projects. Their licenses are kept in `docs
 - Copyright (c) 2014-2017 Martin Hebnes Pedersen (LA5NTA). MIT License.
 - https://github.com/la5nta/wl2k-go. License: `docs/wl2k-go-LICENSE.txt`.
 
+## Pat
+- Used for: the Winlink gateway list. `app/src/main/assets/gateways.txt` is a cut-down copy of
+  `internal/cmsapi/gateway_status.json.gz` from Pat's repository, and "Update the list" downloads that
+  file. The gateway data comes from the Winlink system. No Pat code is used.
+- Copyright (c) 2020 Martin Hebnes Pedersen (LA5NTA). MIT License.
+- https://github.com/la5nta/pat. License: `docs/pat-LICENSE.txt`.
+
 ## lzhuf.c
 - Used for: LZHUF compression (via wl2k-go's port, from JNOS 2).
 - LZSS by Haruhiko Okumura, adaptive Huffman coding by Haruyasu Yoshizaki, edited by Kenji

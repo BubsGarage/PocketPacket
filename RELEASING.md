@@ -25,7 +25,10 @@ keyPassword=the key password
 
 1. Bump `versionCode` (always up by 1) and `versionName` in `app/build.gradle`.
 2. Add the changes to `CHANGELOG.md`.
-3. Run the tests (see README).
+3. Refresh the gateway list the app carries, then run the tests (see README):
+   ```
+   java -cp build MakeGateways
+   ```
 4. Build and check the signed APK:
    ```
    ./gradlew assembleRelease

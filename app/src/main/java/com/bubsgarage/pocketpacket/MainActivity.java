@@ -45,6 +45,7 @@ import com.bubsgarage.pocketpacket.core.UpdateDownload;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
+import com.bubsgarage.pocketpacket.core.GatewayList;
 import com.bubsgarage.pocketpacket.core.HeardList;
 import com.bubsgarage.pocketpacket.core.Lzhuf;
 import com.bubsgarage.pocketpacket.core.WlMailbox;
@@ -136,7 +137,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private AtomicBoolean dlCancel = null;
     private boolean installPending = false;     // waiting for "Allow from this source"
 
-    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5;
+    private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8;
     private static final int REQ_WL_PHOTO = 6, REQ_WL_FILE = 7;     // picking a Winlink attachment
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
@@ -381,6 +382,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     @Override
     protected void onPause() {
+        stopLocating();
         RadioHandoff.setScreen(null);
         PacketMonitor.get().setListener(null);
         PacketMonitor.get().saveHeard(true);
@@ -489,6 +491,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.equals("term")) buildTerm(rows, imgs);
         else if (screen.equals("stations")) buildStations(rows, imgs);
         else if (screen.equals("gateways")) buildGateways(rows, imgs);
+        else if (screen.equals("gwfind")) buildGwFind(rows, imgs);
+        else if (screen.startsWith("gw:")) buildGwDetail(rows, imgs, screen.substring(3));
         else if (screen.equals("heard")) buildHeard(rows, imgs);
         else if (screen.startsWith("heardst:")) buildHeardStation(rows, imgs, screen.substring(8));
         else if (screen.equals("routes")) buildRoutes(rows, imgs);
@@ -2429,8 +2433,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
 
     private void winlinkRadio() {
         if (prefs.getString(KEY_WGATE, "").trim().isEmpty()) {
-            if (gateways().isEmpty()) addGateway();
-            else go("gateways");
+            go("gateways");
             return;
         }
         if (aprsMode()) {
@@ -2503,7 +2506,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         }
         c.add(new TermView.Row().noPress());
         if (!cur.isEmpty()) c.add(new TermView.Row().add(fit("In use: " + cur, W), STN).noPress());
-        c.add(button("Add a gateway", HOT, this::addGateway));
+        c.add(button("Find gateways near me", HOT, this::openFinder));
+        c.add(button("Add a gateway", SEC0, this::addGateway));
         c.add(button("Edit the list", SEC0, this::editGateways));
         c.add(new TermView.Row().noPress());
         for (String l : wrap("One per line:  CALL-SSID  via DIGI,DIGI  # note (the frequency is a handy note)", W)) {
@@ -2548,6 +2552,430 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     showMessage(l.size() + " gateway" + (l.size() == 1 ? "" : "s") + " saved", HOT);
                     return true;
                 });
+    }
+
+    // ---------------------------------------------------------------- finding a gateway
+
+    static final String KEY_FGRID = "findGrid";      // grid square to search from; blank = this phone's GPS
+    static final String KEY_FLAST = "findLast";      // where the GPS last put us: "lat,lon,millis"
+    private static final String GW_FILE = "gateways.txt";
+    private static final int FIND_PAGE = 25;
+    private static final long FIND_FRESH = 10 * 60_000L;
+    private GatewayList gwList = null;
+    private List<GatewayList.Near> gwNear = null;    // sorted from gwNearAt
+    private String gwNearAt = "";
+    private int gwShow = FIND_PAGE;
+    private boolean gwUpdating = false;
+    private android.location.LocationManager findLm = null;       // set while waiting for a position
+    private final Runnable findTimeout = () -> {
+        if (findLm == null) return;
+        stopLocating();
+        showMessage("No GPS position yet. Go outside, or type your grid square", ALERT);
+        render(false);
+    };
+    private final android.location.LocationListener findListener = new android.location.LocationListener() {
+        @Override
+        public void onLocationChanged(android.location.Location l) {
+            stopLocating();
+            keepPosition(l);
+            if (screen.equals("gwfind")) render(false);
+        }
+
+        @Override
+        public void onStatusChanged(String p, int s, Bundle b) {
+        }
+
+        @Override
+        public void onProviderEnabled(String p) {
+        }
+
+        @Override
+        public void onProviderDisabled(String p) {
+        }
+    };
+
+    /** The list to search: the downloaded one, or the one in the app if that's newer (after an app update). */
+    private GatewayList gatewayList() {
+        if (gwList != null) return gwList;
+        GatewayList built = null, got = null;
+        try (java.io.InputStream in = getAssets().open(GW_FILE)) {
+            built = GatewayList.parse(streamText(in));
+        } catch (IOException e) {
+            android.util.Log.w("PocketPacket", "gateway list in the app", e);
+        }
+        File f = new File(getFilesDir(), GW_FILE);
+        if (f.exists()) {
+            try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                got = GatewayList.parse(streamText(in));
+            } catch (IOException e) {
+                android.util.Log.w("PocketPacket", "downloaded gateway list", e);
+            }
+        }
+        gwList = got != null && (built == null || got.dateSec > built.dateSec) ? got : built;
+        return gwList;
+    }
+
+    private static String streamText(java.io.InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        return new String(b.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private void updateGateways() {
+        if (gwUpdating) return;
+        final GatewayList cur = gatewayList();
+        gwUpdating = true;
+        showMessage("Getting the newest list ...", HOT);
+        render(false);
+        final String ua = "PocketPacket/" + versionName() + " (Android)";
+        final File dest = new File(getFilesDir(), GW_FILE);
+        new Thread(() -> {
+            GatewayList l = null;
+            String err = null;
+            boolean newer = false;
+            try {
+                l = GatewayList.download(ua);
+                newer = cur == null || l.dateSec > cur.dateSec;
+                if (newer) {
+                    File part = new File(dest.getPath() + ".part");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(part)) {
+                        out.write(l.save().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    if (!part.renameTo(dest)) throw new IOException("couldn't save the list");
+                }
+            } catch (java.net.UnknownHostException e) {
+                err = "no internet";
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final GatewayList list = l;
+            final String error = err;
+            final boolean isNewer = newer;
+            runOnUiThread(() -> {
+                gwUpdating = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (error != null) {
+                    showMessage("List not updated: " + error + ". The one you have still works", ALERT);
+                } else if (isNewer) {
+                    gwList = list;
+                    gwNearAt = "";
+                    showMessage("Gateway list updated: " + day(list.dateSec), HOT);
+                } else {
+                    showMessage("You already have the newest list (" + day(cur.dateSec) + ")", HOT);
+                }
+                if (!booting) render(false);
+            });
+        }, "gateway-list").start();
+    }
+
+    /** "Dec 6, 2026" */
+    private static String day(long sec) {
+        return new SimpleDateFormat("MMM d, yyyy", Locale.US).format(new Date(sec * 1000));
+    }
+
+    private static String listAge(long sec) {
+        long d = Math.max(0, (System.currentTimeMillis() / 1000 - sec) / 86400);
+        return d == 0 ? "today" : d == 1 ? "1 day old" : d + " days old";
+    }
+
+    private void openFinder() {
+        gwShow = FIND_PAGE;
+        go("gwfind");
+        if (prefs.getString(KEY_FGRID, "").isEmpty()) {
+            double[] p = lastPosition();
+            if (p == null || System.currentTimeMillis() - p[2] > FIND_FRESH) locate();
+        }
+    }
+
+    /** {lat, lon, millis} from the last GPS position, or null. */
+    private double[] lastPosition() {
+        String[] p = prefs.getString(KEY_FLAST, "").split(",");
+        if (p.length != 3) return null;
+        try {
+            return new double[]{Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2])};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void keepPosition(android.location.Location l) {
+        prefs.edit().putString(KEY_FLAST, String.format(Locale.US, "%.4f,%.4f,%d", l.getLatitude(), l.getLongitude(),
+                l.getTime() > 0 ? l.getTime() : System.currentTimeMillis())).apply();
+    }
+
+    /** One position from whichever source answers first. Its own request, so it works in packet mode too. */
+    private void locate() {
+        if (findLm != null) return;
+        if (!locationOk()) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_FIND);
+            return;
+        }
+        android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        if (lm == null) return;
+        String[] ps = Build.VERSION.SDK_INT >= 31
+                ? new String[]{android.location.LocationManager.FUSED_PROVIDER, android.location.LocationManager.GPS_PROVIDER,
+                android.location.LocationManager.NETWORK_PROVIDER}
+                : new String[]{android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER};
+        android.location.Location best = null;
+        boolean any = false;
+        for (String p : ps) {
+            try {
+                if (!lm.isProviderEnabled(p)) continue;
+                android.location.Location l = lm.getLastKnownLocation(p);
+                if (l != null && System.currentTimeMillis() - l.getTime() < FIND_FRESH
+                        && (best == null || l.getTime() > best.getTime())) best = l;
+                lm.requestLocationUpdates(p, 1000, 0, findListener, Looper.getMainLooper());
+                any = true;
+            } catch (SecurityException | IllegalArgumentException e) {
+                // this source isn't allowed or isn't there: the others still run
+            }
+        }
+        if (best != null) {
+            lm.removeUpdates(findListener);
+            keepPosition(best);
+        } else if (any) {
+            findLm = lm;
+            handler.postDelayed(findTimeout, 45_000);
+        } else {
+            showMessage("Location is off on this phone. Turn it on, or type your grid square", ALERT);
+        }
+        render(false);
+    }
+
+    private void stopLocating() {
+        handler.removeCallbacks(findTimeout);
+        if (findLm != null) findLm.removeUpdates(findListener);
+        findLm = null;
+    }
+
+    private void buildGwFind(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "FIND A GATEWAY", "Nearest first · tap one");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        GatewayList list = gatewayList();
+        String grid = prefs.getString(KEY_FGRID, "");
+        double[] at = grid.isEmpty() ? lastPosition() : GatewayList.gridCenter(grid);
+
+        String from;
+        if (!grid.isEmpty()) from = "grid " + grid;
+        else if (at == null) from = findLm != null ? "looking for GPS ..." : "no position yet";
+        else {
+            long old = System.currentTimeMillis() - (long) at[2];
+            from = "GPS " + Aprs.maidenhead(at[0], at[1]).toUpperCase(Locale.US)
+                    + (findLm != null ? ", updating ..." : old > FIND_FRESH ? ", " + shortAge(old) + " ago" : "");
+        }
+        kv(c, "FROM", from, at == null ? ALERT : HOT);
+        if (list != null) kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", SEC0);
+        c.add(new TermView.Row().noPress());
+        c.add(button(grid.isEmpty() ? "Refresh my GPS position" : "Use my GPS position", SEC0, () -> {
+            prefs.edit().remove(KEY_FGRID).apply();
+            gwShow = FIND_PAGE;
+            locate();
+            render(false);
+        }));
+        c.add(button("Type a grid square", SEC0, this::editFindGrid));
+        c.add(button(gwUpdating ? "Updating the list ..." : "Update the list (internet)", SEC0, this::updateGateways));
+        c.add(new TermView.Row().noPress());
+
+        if (list == null) {
+            for (String l : wrap("The gateway list couldn't be read. Update it while you're online.", W)) {
+                c.add(new TermView.Row().add(l, ALERT).noPress());
+            }
+        } else if (at == null) {
+            for (String l : wrap("Waiting for a position. No GPS? Type your grid square, like DM13 or DM13kd.", W)) {
+                c.add(new TermView.Row().add(l, DIM).noPress());
+            }
+            c.add(new TermView.Row().noPress());
+        } else {
+            String key = at[0] + "," + at[1];
+            if (gwNear == null || !key.equals(gwNearAt)) {
+                gwNear = list.near(at[0], at[1]);
+                gwNearAt = key;
+            }
+            List<TermSession.Target> saved = gateways();
+            int n = Math.min(gwShow, gwNear.size());
+            for (GatewayList.Near x : gwNear.subList(0, n)) {
+                final GatewayList.Gateway g = x.gw;
+                TermView.Row r1 = new TermView.Row().add(pad(g.call, 11), STN, true)
+                        .add(pad(g.mhz(), 10), HOT)
+                        .add(pad(GatewayList.distance(x.miles), 9), SEC0)
+                        .add(pad(Aprs.compass(x.bearing), 3), SUB);
+                TermView.Row r2 = new TermView.Row().add(pad("  last reported " + day(g.lastSec), W - 6), DIM, false)
+                        .add(GatewayList.isSaved(saved, g) ? "SAVED" : "", HOT);
+                r1.tap = col -> go("gw:" + g.hz + ":" + g.call);
+                r2.tap = r1.tap;
+                r1.pressTok = SEC0;
+                r2.pressTok = SEC0;
+                c.add(r1);
+                c.add(r2);
+            }
+            c.add(new TermView.Row().noPress());
+            if (n < gwNear.size()) c.add(button("Show more (" + n + " of " + gwNear.size() + ")", HOT, () -> {
+                gwShow += FIND_PAGE;
+                render(false);
+            }));
+            c.add(new TermView.Row().noPress());
+        }
+        for (String l : wrap("1200 baud packet gateways open to everyone: the ones PocketPacket can call. Works with no "
+                + "internet. \"Last reported\" is as of the list's date, so a gateway may have gone off the air since. "
+                + "Near doesn't always mean reachable: hills and antennas matter more than miles.", W)) {
+            c.add(new TermView.Row().add(l, DIM, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void editFindGrid() {
+        textDialog("SEARCH FROM A GRID SQUARE", "Your grid square, 4 or 6 characters, like DM13 or DM13KD. "
+                        + "Blank goes back to the phone's GPS.",
+                prefs.getString(KEY_FGRID, ""), false, true, v -> {
+                    if (!v.isEmpty() && GatewayList.gridCenter(v) == null) {
+                        showMessage("Grid squares look like DM13 or DM13KD", ALERT);
+                        return false;
+                    }
+                    stopLocating();
+                    gwShow = FIND_PAGE;
+                    prefs.edit().putString(KEY_FGRID, v).apply();
+                    if (v.isEmpty()) locate();
+                    render(true);
+                    return true;
+                });
+    }
+
+    /** One gateway: "gw:145050000:N0CALL-10". */
+    private void buildGwDetail(List<TermView.Row> rows, List<TermView.Img> imgs, String arg) {
+        int colon = arg.indexOf(':');
+        String call = arg.substring(colon + 1);
+        long hz = Long.parseLong(arg.substring(0, colon));
+        GatewayList list = gatewayList();
+        final GatewayList.Gateway g = list == null ? null : list.find(call, hz);
+        pageHeader(rows, imgs, call, g == null ? "No longer in the list" : "Winlink gateway");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        if (g != null) {
+            kv(c, "FREQUENCY", g.mhz() + " MHz (" + g.band() + ")", HOT);
+            if (gwNear != null) {
+                for (GatewayList.Near x : gwNear) {
+                    if (x.gw != g) continue;
+                    kv(c, "DISTANCE", GatewayList.distance(x.miles), SEC0);
+                    kv(c, "DIRECTION", Aprs.compass(x.bearing) + ", " + x.bearing + "°", SEC0);
+                }
+            }
+            kv(c, "GRID", g.grid, SEC0);
+            kv(c, "REPORTED", new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US).format(new Date(g.lastSec * 1000)), SEC0);
+            kv(c, "LIST", day(list.dateSec) + " (" + listAge(list.dateSec) + ")", DIM);
+            if (!g.allDay()) kv(c, "HOURS", g.hours + " (as its operator listed them)", ALERT);
+            c.add(new TermView.Row().noPress());
+            c.add(button("Connect: send/receive mail", HOT, () -> connectGateway(g)));
+            if (GatewayList.isSaved(gateways(), g)) {
+                c.add(new TermView.Row().add(" ✓ ", HOT).add("In your saved gateways", STN).noPress());
+            } else {
+                c.add(button("Save to my gateways", SEC0, () -> saveGateway(g)));
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void saveGateway(GatewayList.Gateway g) {
+        gateways();   // makes sure the list exists
+        String saved = prefs.getString(KEY_WGATES, "");
+        if (!saved.isEmpty() && !saved.endsWith("\n")) saved += "\n";
+        SharedPreferences.Editor e = prefs.edit().putString(KEY_WGATES, saved + GatewayList.savedLine(g) + "\n");
+        boolean first = prefs.getString(KEY_WGATE, "").trim().isEmpty();
+        if (first) e.putString(KEY_WGATE, g.call);
+        e.apply();
+        render(false);
+        showMessage("Saved " + g.call + (first ? " and using it" : " to your gateways"), HOT);
+    }
+
+    private void connectGateway(GatewayList.Gateway g) {
+        if (wl().busy()) {
+            showMessage("A Winlink session is already running", ALERT);
+            return;
+        }
+        if (aprsMode()) {
+            showMessage("Switch to PACKET mode first (the MODE switch on the main screen)", ALERT);
+            return;
+        }
+        if (!PacketMonitor.get().isRunning()) {
+            showMessage("Start the monitor first (MONITOR 1), then connect", ALERT);
+            return;
+        }
+        tuneDialog(g.mhz() + " MHz", g.call, () -> {
+            gateways();   // makes sure the list exists before the gateway in use changes
+            prefs.edit().putString(KEY_WGATE, g.call).apply();
+            winlinkRadio();
+        });
+    }
+
+    /** Says what to set the radio to, and only goes on when the user says it's done. */
+    private void tuneDialog(String freq, String who, Runnable ready) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+        int p = dp(8);
+        box.setPadding(p, p, p, p);
+
+        final int inner = COLS - 4;
+        List<TermView.Row> body = new ArrayList<>();
+        body.add(new TermView.Row());
+        body.add(boxCenter(" ▲ SET THE RADIO FREQUENCY ▲ ", ALERT, true, inner));
+        body.add(new TermView.Row());
+        body.add(boxCenter("To call " + who + ", tune to", SUB, false, inner));
+        body.add(boxCenter(" " + freq + " ", HOT, true, inner));
+        body.add(new TermView.Row());
+        for (String w : wrap("FM, simplex (no offset), no tone. PocketPacket transmits on whatever the radio is tuned to.", inner)) {
+            body.add(new TermView.Row().add(w, SEC0, false));
+        }
+        body.add(new TermView.Row());
+        List<TermView.Row> tr = new ArrayList<>();
+        tr.add(new TermView.Row().add("╔" + rep('═', COLS - 2) + "╗", ALERT));
+        for (TermView.Row c : body) {
+            TermView.Row r = new TermView.Row().add("║ ", ALERT);
+            r.spans.addAll(c.spans);
+            r.add(spaces(Math.max(0, inner - c.length())), SEC0).add(" ║", ALERT);
+            tr.add(r.noPress());
+        }
+        tr.add(new TermView.Row().add("╚" + rep('═', COLS - 2) + "╝", ALERT));
+        TermView top = new TermView(this, regular, bold);
+        top.setTheme(theme, false);
+        top.setContent(tr, null);
+        box.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TermView buttons = new TermView(this, regular, bold);
+        List<TermView.Row> br = new ArrayList<>();
+        br.add(new TermView.Row().noPress());
+        TermView.Row ok = new TermView.Row().add(" ► ", HOT).add("[ RADIO IS SET: CONNECT ]", HOT);
+        ok.tap = c -> {
+            d.dismiss();
+            ready.run();
+        };
+        TermView.Row no = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
+        no.tap = c -> d.dismiss();
+        br.add(ok);
+        br.add(no);
+        buttons.setTheme(theme, false);
+        buttons.setContent(br, null);
+        box.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        d.setContentView(box);
+        Window w = d.getWindow();
+        if (w != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.BLACK);
+            bg.setStroke(dp(3), theme.color(ALERT));
+            w.setBackgroundDrawable(bg);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
     }
 
     private void editWinlinkAccount() {
@@ -4642,6 +5070,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             } else {
                 showMessage("No location: set a fixed position (APRS 5) to beacon", ALERT);
             }
+        }
+        if (requestCode == REQ_FIND) {
+            if (locationOk()) locate();
+            else showMessage("No location permission. Type your grid square instead", ALERT);
         }
         if (requestCode == REQ_BT && screen.equals("btpick")) render(false);
         render(false);

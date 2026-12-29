@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9
+- Find a Winlink gateway: WINLINK 7, Find gateways near me. Lists the packet gateways PocketPacket can
+  call, nearest first, from the phone's GPS or a grid square you type, with frequency, distance, direction
+  and when each was last reported.
+- Works with no internet: the list is in the app, with its date shown. Update the list gets the newest
+  published one when you're online.
+- Tap a gateway to save it to your gateways (its frequency goes in the note) or to connect. Before
+  connecting, PocketPacket shows the frequency and waits until you say the radio is set.
+- With no gateway set, WINLINK 5 now opens the gateways page, where you can find one or add your own.
+
 ## 1.8.1
 - GPS: PocketPacket now asks every location source on its own, including Android's fused location (the
   one Google Maps uses). Before, a phone set to "approximate" location only, or one where GPS couldn't

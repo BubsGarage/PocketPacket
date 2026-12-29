@@ -206,10 +206,21 @@ final class HelpText {
                     + "makes one, and the password arrives as your first message. Or create it "
                     + "with Winlink Express or Pat.",
             "2. WINLINK 8: your Winlink call sign (normally without an SSID) and password.",
-            "3. WINLINK 7: your gateways. Add one with its call sign, for example N0CALL-10, plus \"via\" and a "
+            "3. WINLINK 7: your gateways. Find gateways near me lists the closest ones. Or add one with its call sign, for example N0CALL-10, plus \"via\" and a "
                     + "digipeater if you can't reach it direct, and # a note like its frequency. Save as many as you like "
                     + "and tap one to use it.",
             "4. Packet mode, radio on the gateway's frequency, monitor running (MONITOR 1).",
+            "",
+            "# FINDING A GATEWAY",
+            "- WINLINK 7, Find gateways near me: nearest first, from the phone's GPS or a grid square you "
+                    + "type. Each one shows its frequency, distance, direction and when it was last reported.",
+            "- Only gateways PocketPacket can call are listed: 1200 baud packet, on VHF or UHF, open to "
+                    + "everyone. VARA, ARDOP, Pactor and 9600 baud gateways are left out.",
+            "- Tap one to save it to your gateways or to connect. PocketPacket shows the frequency and "
+                    + "waits until you say the radio is set.",
+            "- It works with no internet. The list's date is at the top; Update the list gets the newest "
+                    + "published one when you're online. New ones come out every few months.",
+            "- Distances are to the middle of the gateway's grid square, so they can be off by about 3 miles.",
             "",
             "# SENDING AND RECEIVING",
             "- WINLINK 4 writes a message. To can be call signs (N0CALL) or email addresses, "
@@ -415,6 +426,8 @@ final class HelpText {
             "# CREDITS",
             "- Winlink protocol and LZHUF compression ported from wl2k-go, the library behind Pat "
                     + "(Martin Hebnes Pedersen LA5NTA, MIT licence)",
+            "- Winlink gateway list published by Pat (Martin Hebnes Pedersen LA5NTA, MIT licence). The "
+                    + "data comes from the Winlink system",
             "- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake",
             "- DejaVu Sans Mono font (Bitstream Vera license)",
             "- Look and colour themes from Go Bag Command and APRS2TAK",

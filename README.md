@@ -21,6 +21,9 @@ A **Hamer Radio Labs** project, from Bub's Garage.
 - **Winlink**: radio email through an RMS gateway over packet, or through the Winlink server over
   the internet. Inbox, outbox, reply, forward, secure login. Send photos (shrunk for radio) and
   files as attachments; save attachments you receive to Downloads.
+- **Gateway finder**: Winlink packet gateways near you, by GPS or grid square, with frequency, distance,
+  direction and last report. The list is in the app, so it works with no internet; update it when you're
+  online.
 - **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
   labels. Tap one to connect. HEARD or `/j` in the terminal.
 - **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
@@ -130,6 +133,7 @@ java -cp build AprsPlainTest   # APRS in plain English: positions, weather, mess
 java -cp build HeardTest       # stations heard: direct/via, node/RMS/digi labels, save/load
 java -cp build AprsTest        # APRS decode/encode, messaging, SmartBeaconing, over the modem
 java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
+java -cp build GatewayTest     # gateway finder: which gateways are kept, distances, the list in the app
 java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
 
@@ -147,6 +151,7 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/NetRom.java` | NET/ROM routing broadcasts and node traffic, for the monitor |
 | `core/Aprs.java`, `core/AprsMessenger.java`, `core/AprsStations.java`, `core/SmartBeacon.java` | APRS |
 | `core/Lzhuf.java`, `core/WlMessage.java`, `core/WlMailbox.java`, `core/B2fSession.java` | Winlink |
+| `core/GatewayList.java`, `tools/MakeGateways.java` | The Winlink gateway list: filter, distances, update; and the tool that makes the copy in the app |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
 | `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |
 | `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
@@ -168,6 +173,8 @@ logos are not covered by the licence; see LICENSE.
 
 - Winlink protocol and LZHUF compression ported from [wl2k-go](https://github.com/la5nta/wl2k-go),
   the library behind Pat, by Martin Hebnes Pedersen LA5NTA (MIT).
+- Winlink gateway list published by [Pat](https://github.com/la5nta/pat), by Martin Hebnes Pedersen
+  LA5NTA (MIT). The data comes from the Winlink system.
 - lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake.
 - DejaVu Sans Mono font.
 
