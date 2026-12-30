@@ -20,7 +20,8 @@ import java.util.Locale;
 /** What PocketPacket tells PocketCommander. */
 final class CommanderHost implements CommanderLink.Host {
     static final String EXTRA_TERM = "openTerm";
-    private static final int HEARD = 3;
+    private static final int HEARD = 3;           // on the widget
+    private static final int ALL = 100;           // for PocketCommander's log
     private static final long MAIL_EVERY = 30_000;
 
     /** Getting the radio from another app. */
@@ -52,6 +53,22 @@ final class CommanderHost implements CommanderLink.Host {
             List<AprsStations.Station> l = m.aprs.stations.all();
             out.putInt("heard", l.size());
             Location me = m.aprs.position();
+            if (on && me != null) {
+                // to about a quarter mile: enough for the nearest repeater, and not a change with every step
+                out.putDouble("lat", Math.round(me.getLatitude() * 250) / 250.0);
+                out.putDouble("lon", Math.round(me.getLongitude() * 250) / 250.0);
+            }
+            StringBuilder all = new StringBuilder();
+            for (int i = 0; i < Math.min(ALL, l.size()); i++) {
+                AprsStations.Station s = l.get(i);
+                String where = "";
+                if (me != null && s.hasPos) {
+                    where = Math.round(Aprs.miles(me.getLatitude(), me.getLongitude(), s.lat, s.lon)) + " mi "
+                            + Aprs.compass(Aprs.bearing(me.getLatitude(), me.getLongitude(), s.lat, s.lon));
+                }
+                all.append(s.name).append('\t').append(s.last).append('\t').append(where).append('\n');
+            }
+            out.putString("all", all.toString());
             for (int i = 0; i < Math.min(HEARD, l.size()); i++) {
                 AprsStations.Station s = l.get(i);
                 String where = "";
@@ -69,6 +86,12 @@ final class CommanderHost implements CommanderLink.Host {
             m.loadHeardOnce(c);
             List<HeardList.Station> l = m.heard.list(6 * 3600_000L, System.currentTimeMillis(), null);
             out.putInt("heard", l.size());
+            StringBuilder all = new StringBuilder();
+            for (int i = 0; i < Math.min(ALL, l.size()); i++) {
+                all.append(l.get(i).call).append('\t').append(l.get(i).last).append('\t')
+                        .append(l.get(i).what().replaceAll("[\\t\\n]", " ")).append('\n');
+            }
+            out.putString("all", all.toString());
             for (int i = 0; i < Math.min(HEARD, l.size()); i++) heard(out, i, l.get(i).call, l.get(i).last, l.get(i).what());
         }
 
