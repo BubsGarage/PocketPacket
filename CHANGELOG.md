@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+- Main screen: a big OPEN TERMINAL button near the top. It starts the monitor too, if it's off. In APRS mode the
+  button opens your messages.
+- Main screen: tap a section's title to fold it up or open it. CONFIG, RADIO and HELP start folded, so there's much
+  less to scroll past. PocketPacket remembers which ones you keep open.
+- Going back to the main screen returns to where you were instead of jumping to the top.
+
 ## 2.2.0
 - Works with PocketCommander, the HRL widget app: turn the radio on and off, switch between packet and APRS, send a
   beacon and see who was heard, from the Home Screen.

@@ -127,6 +127,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     static final String KEY_UPD_APK = "updApk";         // its APK download link
     static final String KEY_UPD_PAGE = "updPage";       // its release page
     static final String KEY_UPD_NOTES = "updNotes";     // its release notes
+    static final String KEY_FOLD = "fold";              // + section letter: folded up on the main screen
     static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
     private static final long UPD_EVERY = 24L * 3600 * 1000;
     private boolean updChecking = false;
@@ -165,6 +166,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayDeque<String> stack = new ArrayDeque<>();
     private String screen = "main";
+    private int mainScroll = 0;                       // where the main screen was when we left it
 
     private String message = "";
     private int messageTok = HOT;
@@ -328,6 +330,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         } else if (!stack.isEmpty()) {
             screen = stack.pop();
             render(true);
+            if (screen.equals("main")) scroll.post(() -> scroll.scrollTo(0, mainScroll));
         } else if (screen.equals("setup")) {
             screen = "main";                 // skip the guide for now (it's in CONFIG 7)
             render(true);
@@ -497,6 +500,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     // ================================================================ navigation and drawing
 
     private void go(String s) {
+        if (screen.equals("main")) mainScroll = scroll.getScrollY();
         stack.push(screen);
         screen = s;
         render(true);
@@ -666,6 +670,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         addModeSwitch(rows);
         rows.add(new TermView.Row());
         boolean aprsOn = aprsMode();
+        mainButton(rows, aprsOn);
 
         // STATUS panel
         List<TermView.Row> st = new ArrayList<>();
@@ -792,7 +797,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             render(false);
         }));
         List<TermView.Row> radioRows = new ArrayList<>();
-        section(radioRows, sR, 'R', "RADIO", rd);
+        section(radioRows, sR, 'R', "RADIO", rd, true, recNow ? "[REC]" : "");
 
         // [C] CONFIG
         boolean mineOnly = prefs.getBoolean(KEY_MINE, false);
@@ -819,7 +824,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         boolean ac = autocorrect();
         cf.add(item(s1, 0, "Autocorrect (terminal)", SEC0, ac ? "[ON]" : "[OFF]", ac ? HOT : DIM, c -> toggleAutocorrect()));
 
-        section(rows, s1, 'C', "CONFIG", cf);
+        section(rows, s1, 'C', "CONFIG", cf, !call.isEmpty(), batOk ? "" : "battery [FIX]");
 
         rows.addAll(radioRows);
 
@@ -830,8 +835,53 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             hl.add(item(s2, (i + 1) % 10, HelpText.MENU[i], SEC0, null, HOT,
                     c -> go(id.equals("check") ? "check" : "help:" + id)));
         }
-        section(rows, s2, 'H', "HELP", hl);
+        section(rows, s2, 'H', "HELP", hl, true, "");
         rows.add(new TermView.Row());
+    }
+
+    /**
+     * The big button under the mode switch. Packet: the terminal, with the monitor started if it's off.
+     * APRS: the messages (the terminal needs packet mode).
+     */
+    private void mainButton(List<TermView.Row> rows, boolean aprsOn) {
+        PacketMonitor m = PacketMonitor.get();
+        Ax25Link lk = m.link();
+        String text, sub;
+        Runnable action;
+        if (!aprsOn) {
+            text = "OPEN TERMINAL";
+            sub = lk.isConnected() ? "connected to " + lk.remote() : !lk.isIdle() ? "calling " + lk.remote()
+                    : m.isRunning() ? "monitor is running" : "starts the monitor too";
+            action = () -> {
+                go("term");
+                if (!PacketMonitor.get().isRunning()) startWithPermission();
+            };
+        } else {
+            int unread = m.aprs.messenger.unread();
+            text = "APRS MESSAGES";
+            sub = unread > 0 ? unread + " new" : "for the terminal, switch to PACKET";
+            action = () -> go("aprsmsg");
+        }
+        final int w = COLS - 4;
+        int tok = aprsOn ? LOGO1 : STN;                 // same colours as the mode switch
+        TermView.Row[] box = {
+                new TermView.Row().add("  ╔" + rep('═', w - 2) + "╗", tok),
+                new TermView.Row().add("  ║", tok).add(middle("► " + text + " ◄", w - 2), HOT).add("║", tok),
+                new TermView.Row().add("  ║", tok).add(middle(fit(sub, w - 4), w - 2), SUB, false).add("║", tok),
+                new TermView.Row().add("  ╚" + rep('═', w - 2) + "╝", tok)};
+        for (TermView.Row r : box) {
+            r.tap = c -> action.run();
+            r.pressFrom = 2;
+            r.pressTo = 2 + w;
+            r.pressTok = tok;
+            rows.add(r);
+        }
+        rows.add(new TermView.Row());
+    }
+
+    private static String middle(String s, int width) {
+        int left = Math.max(0, (width - s.length()) / 2);
+        return pad(spaces(left) + s, width);
     }
 
     // ================================================================ tool pages
@@ -6330,14 +6380,38 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         rows.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", sec));
     }
 
-    /** Rounded menu section: ╭─ [M] MONITOR ───╮ with item rows. */
-    private static void section(List<TermView.Row> rows, int sec, char letter, String title,
-                                List<TermView.Row> items) {
+    private void section(List<TermView.Row> rows, int sec, char letter, String title, List<TermView.Row> items) {
+        section(rows, sec, letter, title, items, false, "");
+    }
+
+    /**
+     * Rounded menu section: ╭─ [M] MONITOR ─── ▾ ─╮ with item rows. Tapping the title folds it up or opens it, and
+     * that's remembered. folded is how it starts out; note shows on a folded one, for what you'd otherwise miss.
+     */
+    private void section(List<TermView.Row> rows, int sec, char letter, String title, List<TermView.Row> items,
+                         boolean folded, String note) {
+        final String key = KEY_FOLD + letter;
+        final boolean shut = prefs.getBoolean(key, folded);
         String head = "╭─ [" + letter + "] " + title + " ";
-        rows.add(new TermView.Row().add("╭─ [", sec).add(String.valueOf(letter), HOT)
-                .add("] " + title + " " + rep('─', COLS - head.length() - 1) + "╮", sec));
-        rows.addAll(items);
-        rows.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", sec));
+        String nt = shut && !note.isEmpty() ? " " + note + " " : "";
+        String mark = shut ? " open ▸ " : " ▾ ";
+        TermView.Row top = new TermView.Row().add("╭─ [", sec).add(String.valueOf(letter), HOT)
+                .add("] " + title + " " + rep('─', COLS - head.length() - nt.length() - mark.length() - 2), sec)
+                .add(nt, ALERT).add(mark, shut ? HOT : SUB).add("─╮", sec);
+        TermView.Row end = new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", sec);
+        top.tap = c -> {
+            prefs.edit().putBoolean(key, !shut).apply();
+            render(false);
+        };
+        top.pressTok = sec;
+        rows.add(top);
+        if (shut) {
+            end.tap = top.tap;                          // a folded section is two lines tall to tap on
+            end.pressTok = sec;
+        } else {
+            rows.addAll(items);
+        }
+        rows.add(end);
     }
 
     /** "│   [n] Name ........ TAG │" — tag right-aligned, whole row inverse while pressed. */
