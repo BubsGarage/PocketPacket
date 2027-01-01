@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 
 import com.bubsgarage.pocketpacket.core.Aprs;
+import com.bubsgarage.pocketpacket.core.AprsLink;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
@@ -61,6 +62,9 @@ public final class AprsEngine {
 
     final AprsStations stations = new AprsStations();
     final AprsMessenger messenger;
+    /** Winlink email through WLNK-1. */
+    final AprsLink winlink;
+    private int savedId;
     private final SmartBeacon smart = new SmartBeacon();
     private final Radio radio;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -95,6 +99,32 @@ public final class AprsEngine {
                 radio.changed();
             }
         });
+        winlink = new AprsLink(messenger, new AprsLink.Io() {
+            @Override
+            public long now() {
+                return SystemClock.elapsedRealtime();
+            }
+
+            @Override
+            public void sent(String mid) {
+                if (ctx != null) WinlinkEngine.get(ctx).mailbox.sent(mid);
+                radio.notice("Winlink confirmed your email", false);
+            }
+
+            @Override
+            public void changed() {
+                saveNextId();
+                radio.changed();
+            }
+        });
+    }
+
+    /** The next message number, kept for the next time the app starts (the mail sends its packets without the screen). */
+    private void saveNextId() {
+        int id = messenger.nextId();
+        if (ctx == null || id == savedId) return;
+        savedId = id;
+        ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit().putInt(MainActivity.KEY_AMSGID, id).apply();
     }
 
     void setCall(String c) {
@@ -112,7 +142,11 @@ public final class AprsEngine {
         heard++;
         boolean own = r.source.equalsIgnoreCase(call) && r.type != Aprs.Type.OBJECT && r.type != Aprs.Type.ITEM;
         if (!own) stations.update(r, System.currentTimeMillis());
-        if (messenger.onReport(r)) notifyMessage(r);
+        if (messenger.onReport(r)) {
+            // Winlink's side of a mail exchange goes on its own screen, not in a notification for each line
+            if (winlink.busy() && r.source.equalsIgnoreCase(AprsLink.GATEWAY)) messenger.markRead(AprsLink.GATEWAY);
+            else notifyMessage(r);
+        }
         if (r.hasPos && !own) broadcast(r);
         radio.changed();
     }
@@ -123,6 +157,7 @@ public final class AprsEngine {
     void tick() {
         if (!enabled || hold) return;
         messenger.tick();
+        winlink.tick();
         if ("off".equals(rate) || call.isEmpty()) return;
         Location l = position();
         if (l == null) return;

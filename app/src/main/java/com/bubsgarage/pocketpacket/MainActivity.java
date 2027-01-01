@@ -42,12 +42,15 @@ import android.view.inputmethod.InputMethodManager;
 import com.bubsgarage.pocketpacket.core.Aprs;
 import com.bubsgarage.pocketpacket.core.UpdateCheck;
 import com.bubsgarage.pocketpacket.core.UpdateDownload;
+import com.bubsgarage.pocketpacket.core.AprsLink;
 import com.bubsgarage.pocketpacket.core.AprsMessenger;
 import com.bubsgarage.pocketpacket.core.AprsRegions;
 import com.bubsgarage.pocketpacket.core.AprsStations;
 import com.bubsgarage.pocketpacket.core.Ax25Frame;
+import com.bubsgarage.pocketpacket.core.BackupKeys;
 import com.bubsgarage.pocketpacket.core.GatewayList;
 import com.bubsgarage.pocketpacket.core.HeardList;
+import com.bubsgarage.pocketpacket.core.HrlBackup;
 import com.bubsgarage.pocketpacket.core.Lzhuf;
 import com.bubsgarage.pocketpacket.core.NodeList;
 import com.bubsgarage.pocketpacket.core.WlMailbox;
@@ -142,6 +145,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     private boolean installPending = false;     // waiting for "Allow from this source"
 
     private static final int REQ_START = 1, REQ_NOTIF = 2, REQ_BT = 3, REQ_BTSCAN = 4, REQ_LOC = 5, REQ_FIND = 8;
+    private static final int REQ_BACKUP = 9, REQ_RESTORE = 10;    // the file for moving to a new phone
     private static final int REQ_WL_PHOTO = 6, REQ_WL_FILE = 7;     // picking a Winlink attachment
     private static final int COLS = TermView.COLS;
     private static final int W = COLS - 4;           // usable width inside a ║ frame ║
@@ -308,7 +312,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     @Override
     public void onAprs() {
         if (booting) return;
-        if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx")) {
+        if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx") || screen.startsWith("wlaprs")) {
             render(false);
         } else if (screen.startsWith("chat:")) {
             boolean atBottom = isAtBottom();
@@ -349,7 +353,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                     render(false);
                     if (atBottom) scrollToBottom();
                 }
-                else if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx")) {
+                else if (screen.equals("aprs") || screen.startsWith("aprsst:") || screen.equals("aprsmsg") || screen.equals("wx") || screen.startsWith("wlaprs")) {
                     render(false);
                 }
                 else if (screen.equals("heard") || screen.startsWith("heardst:")) {
@@ -539,6 +543,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         else if (screen.startsWith("wlbox:")) buildWlBox(rows, imgs, screen.substring(6));
         else if (screen.startsWith("wlmsg:")) buildWlMessage(rows, imgs, screen.substring(6));
         else if (screen.equals("wllog")) buildWlLog(rows, imgs);
+        else if (screen.equals("wlaprs")) buildAprsMail(rows, imgs);
+        else if (screen.startsWith("wlaprs:")) buildAprsMailSend(rows, imgs, screen.substring(7));
+        else if (screen.equals("backup")) buildBackup(rows, imgs);
+        else if (screen.equals("restore")) buildRestore(rows, imgs);
         else if (screen.equals("setup")) buildSetup(rows, imgs);
         else if (screen.startsWith("help:")) buildHelp(rows, imgs, screen.substring(5));
         else if (screen.equals("update")) buildUpdate(rows, imgs);
@@ -824,6 +832,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         boolean ac = autocorrect();
         cf.add(item(s1, 0, "Autocorrect (terminal)", SEC0, ac ? "[ON]" : "[OFF]", ac ? HOT : DIM, c -> toggleAutocorrect()));
 
+        cf.add(item(s1, "+", "Move to a new phone", SEC0, null, HOT, c -> go("backup")));
         section(rows, s1, 'C', "CONFIG", cf, !call.isEmpty(), batOk ? "" : "battery [FIX]");
 
         rows.addAll(radioRows);
@@ -2505,6 +2514,8 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         w.add(item(sW, 8, "Winlink account", SEC0, acct ? wlCall() : "set up", acct ? SUB : ALERT, c -> editWinlinkAccount()));
         String res = e.lastResult();
         w.add(item(sW, 9, "Session log", SEC0, res.isEmpty() ? null : fit(res, 16), DIM, c -> go("wllog")));
+        AprsLink al = PacketMonitor.get().aprs.winlink;
+        w.add(item(sW, 0, "Email by APRS", SEC0, al.busy() ? "[WORKING]" : null, STN, c -> go("wlaprs")));
         section(rows, sW, 'W', "WINLINK", w);
     }
 
@@ -2525,6 +2536,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             showMessage("Switch to PACKET mode (and your gateway's frequency) first", ALERT);
             return;
         }
+        if (aprsMailInTheWay(this::winlinkRadio)) return;
         String err = wl().startRadio(wlSettings());
         if (err != null) {
             showMessage(err, ALERT);
@@ -2534,7 +2546,32 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         go("wllog");
     }
 
+    /**
+     * A message on its way by APRS is still in the Outbox, where a normal session would send it too. Returns true if
+     * the session has to wait, after saying why.
+     */
+    private boolean aprsMailInTheWay(Runnable anyway) {
+        AprsLink l = PacketMonitor.get().aprs.winlink;
+        if (l.busy() && l.job() == AprsLink.Job.SEND) {
+            showMessage("An email is going out by APRS. Wait for it to finish, or stop it (WINLINK 0)", ALERT);
+            return true;
+        }
+        if (l.state() == AprsLink.State.UNCONFIRMED && !l.mid().equals(aprsMailOk)
+                && wl().mailbox.load(WlMailbox.OUTBOX, l.mid()) != null) {
+            confirm("The email you sent by APRS was never confirmed, so it may already have gone. It's still in the Outbox and "
+                    + "would be sent now too. Go ahead?", () -> {
+                aprsMailOk = l.mid();
+                anyway.run();
+            });
+            return true;
+        }
+        return false;
+    }
+
+    private String aprsMailOk = "";          // the unconfirmed message they said can go again
+
     private void winlinkInternet() {
+        if (aprsMailInTheWay(this::winlinkInternet)) return;
         String err = wl().startInternet(wlSettings());
         if (err != null) {
             showMessage(err, ALERT);
@@ -3619,6 +3656,13 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 }
                 break;
             case WlMailbox.OUTBOX:
+                if (PacketMonitor.get().aprs.winlink.busy() && PacketMonitor.get().aprs.winlink.mid().equals(mid)) {
+                    c.add(button("Going out by APRS: view", STN, () -> go("wlaprs")));
+                    c.add(new TermView.Row().noPress());
+                    frame(rows, c);
+                    return;
+                }
+                c.add(button("Send by APRS", SEC0, () -> go("wlaprs:" + mid)));
                 c.add(button("Edit", HOT, () -> {
                     List<String> cc = new ArrayList<>();
                     for (String t : m.cc()) cc.add(WlMessage.display(t));
@@ -3678,9 +3722,451 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 .setNegativeButton("No", null).show();
     }
 
+    // ---------------------------------------------------------------- Winlink email by APRS
+
+    /** What's stopping mail by APRS right now, or null. */
+    private String cantMailByAprs() {
+        String no = cantSendAprs();
+        if (no != null) return no;
+        if (prefs.getString(KEY_WPASS, "").isEmpty()) return "Set your Winlink password first (WINLINK 8)";
+        String a = aprsCall(), w = wlCall();
+        int dash = a.indexOf('-');
+        if (!(dash > 0 ? a.substring(0, dash) : a).equalsIgnoreCase(w)) {
+            return "APRS mail only works for the account with your plain APRS call. Yours are " + a + " and " + w;
+        }
+        return null;
+    }
+
+    private void text(List<TermView.Row> c, String s, int tok) {
+        for (String l : wrap(s, W)) c.add(new TermView.Row().add(l, tok, false).noPress());
+    }
+
+    /** WINLINK > Email by APRS. */
+    private void buildAprsMail(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        final AprsLink l = PacketMonitor.get().aprs.winlink;
+        pageHeader(rows, imgs, "EMAIL BY APRS", "Winlink through " + AprsLink.GATEWAY);
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final String pass = prefs.getString(KEY_WPASS, "");
+        if (l.busy()) {
+            c.add(new TermView.Row().add(fit(l.progress(), W), HOT, true).noPress());
+            if (l.job() == AprsLink.Job.SEND) {
+                WlMessage m = wl().mailbox.load(WlMailbox.OUTBOX, l.mid());
+                if (m != null) kv(c, "SUBJECT", m.subject(), SEC0);
+            }
+            String paused = cantSendAprs();
+            if (paused != null) text(c, "! On hold: " + paused, ALERT);
+            c.add(new TermView.Row().noPress());
+            c.add(button("Stop", ALERT, l::stop));
+        } else {
+            if (!l.note().isEmpty()) {
+                text(c, l.note(), l.state() == AprsLink.State.DONE ? HOT : ALERT);
+                c.add(new TermView.Row().noPress());
+            }
+            c.add(button("New message", HOT, () -> {
+                composeForAprs = true;
+                composeWinlink(null, null, null, null);
+            }));
+            c.add(button("Check my mail (sends: L)", HOT, () -> mailJob(() -> l.list(pass))));
+        }
+        if (PacketMonitor.get().aprs.messenger.messages(AprsLink.GATEWAY).size() > 0) {
+            c.add(button("Every packet so far", SEC0, () -> go("chat:" + AprsLink.GATEWAY)));
+        }
+        c.add(new TermView.Row().noPress());
+
+        List<AprsLink.Waiting> ws = l.waiting();
+        if (!ws.isEmpty() || !l.listNote().isEmpty()) {
+            c.add(new TermView.Row().add("WAITING AT WINLINK", DIM, true).noPress());
+            if (ws.isEmpty()) text(c, l.listNote(), SEC0);
+            for (final AprsLink.Waiting w : ws) {
+                c.add(button("Read " + w.number + " (sends: R" + w.number + ")", SEC0, () -> mailJob(() -> l.read(w.number, pass))));
+                for (String s : wrap(w.text, W - 4)) c.add(new TermView.Row().add("    " + s, STN, false).noPress());
+            }
+            c.add(new TermView.Row().noPress());
+        }
+        List<String> r = l.reading();
+        if (!r.isEmpty()) {
+            c.add(new TermView.Row().add("MESSAGE " + l.readingNumber(), DIM, true).noPress());
+            text(c, String.join(" ", r), STN);
+            text(c, "It's still in your Winlink mailbox. A normal Winlink session will bring it to your Inbox.", DIM);
+            c.add(new TermView.Row().noPress());
+        }
+
+        if (!l.busy()) {
+            List<WlMailbox.Entry> out = wl().mailbox.list(WlMailbox.OUTBOX);
+            c.add(new TermView.Row().add("FROM YOUR OUTBOX", DIM, true).noPress());
+            if (out.isEmpty()) text(c, "Nothing in it.", DIM);
+            for (final WlMailbox.Entry e : out) {
+                TermView.Row x = new TermView.Row().add(" ► ", HOT).add(fit(e.to.isEmpty() ? "?" : e.to.get(0), W - 3), STN);
+                TermView.Row y = new TermView.Row().add("   " + fit((e.attachments > 0 ? "◊ " : "") + e.subject, W - 3), SUB, false);
+                x.tap = col -> go("wlaprs:" + e.mid);
+                y.tap = x.tap;
+                x.pressTok = SEC0;
+                y.pressTok = SEC0;
+                c.add(x);
+                c.add(y);
+            }
+            c.add(new TermView.Row().noPress());
+        }
+        if (PacketMonitor.get().aprs.lastBeaconAgo() < 0) {
+            text(c, "! Winlink only answers stations it has heard a position beacon from. You haven't sent one since PocketPacket started.", ALERT);
+            c.add(button("Beacon now", SEC0, this::beaconNow));
+            c.add(new TermView.Row().noPress());
+        }
+        aprsMailWarning(c);
+        frame(rows, c);
+    }
+
+    private void aprsMailWarning(List<TermView.Row> c) {
+        text(c, "! This is public. Anyone can read the addresses and the whole message, on the radio and on APRS websites.", ALERT);
+        text(c, "It needs an APRS igate in range, and igates that pass replies back to RF. In some areas they don't, and then it "
+                + "won't work even if you're heard.", DIM);
+        text(c, "Your password is never sent. Winlink asks for three of its characters, a different three each time, and they go out "
+                + "mixed with three made-up ones. Someone who listens to many logins could work out parts of it, so don't use that "
+                + "password anywhere else.", DIM);
+        c.add(new TermView.Row().noPress());
+    }
+
+    private interface MailJob {
+        String start();
+    }
+
+    private void mailJob(MailJob j) {
+        String no = cantMailByAprs();
+        if (no == null) no = j.start();
+        if (no != null) showMessage(no, ALERT);
+        render(false);
+    }
+
+    /** One Outbox message: the packets it becomes, and the button to send them. */
+    private void buildAprsMailSend(List<TermView.Row> rows, List<TermView.Img> imgs, final String mid) {
+        final AprsLink l = PacketMonitor.get().aprs.winlink;
+        pageHeader(rows, imgs, "SEND BY APRS", "Nothing goes until you tap Send");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        WlMessage m = wl().mailbox.load(WlMailbox.OUTBOX, mid);
+        if (m == null) {
+            text(c, "That message isn't in the Outbox any more.", DIM);
+            c.add(new TermView.Row().noPress());
+            frame(rows, c);
+            return;
+        }
+        final AprsLink.Plan p = AprsLink.plan(m);
+        if (!p.problems.isEmpty()) {
+            c.add(new TermView.Row().add("THIS ONE CAN'T GO BY APRS", ALERT, true).noPress());
+            for (String s : p.problems) text(c, "- " + s, ALERT);
+            text(c, "It's still in your Outbox. Change it there, or send it with a normal Winlink session.", SEC0);
+            c.add(new TermView.Row().noPress());
+            c.add(button("Open it in the Outbox", HOT, () -> go("wlmsg:" + WlMailbox.OUTBOX + ":" + mid)));
+            c.add(new TermView.Row().noPress());
+            frame(rows, c);
+            return;
+        }
+        int n = p.packets.size();
+        c.add(new TermView.Row().add("THIS GOES OUT ON THE AIR, TO " + AprsLink.GATEWAY, DIM, true).noPress());
+        for (int i = 0; i < n; i++) {
+            List<String> w = wrap(p.packets.get(i), W - 4);
+            for (int k = 0; k < w.size(); k++) {
+                c.add(new TermView.Row().add(k == 0 ? pad((i + 1) + ".", 4) : "    ", DIM).add(w.get(k), HOT, false).noPress());
+            }
+        }
+        c.add(new TermView.Row().noPress());
+        kv(c, "PACKETS", n + ", or " + (n + 2) + " with a login", HOT);
+        text(c, "A login adds two: six characters to answer Winlink's question, then packet 1 again. Your phone also acks each reply, "
+                + "and repeats a packet that gets no ack.", DIM);
+        if (p.changed) text(c, "Some characters were changed: APRS only carries plain ones. Blank lines are left out.", ALERT);
+        c.add(new TermView.Row().noPress());
+        boolean again = l.state() == AprsLink.State.UNCONFIRMED && l.mid().equals(mid);
+        if (again) text(c, "! You already sent this one and it was never confirmed. It may have gone, and would arrive twice.", ALERT);
+        c.add(button(again ? "Send it again" : "Send it", HOT, () -> {
+            String no = cantMailByAprs();
+            if (no == null && wl().busy()) no = "A Winlink session is running. Wait for it to finish";
+            if (no == null) no = l.send(p, mid, prefs.getString(KEY_WPASS, ""));
+            if (no != null) {
+                showMessage(no, ALERT);
+                return;
+            }
+            if (!stack.isEmpty() && stack.peek().equals("wlaprs")) screen = stack.pop();
+            else screen = "wlaprs";
+            render(true);
+        }));
+        c.add(new TermView.Row().noPress());
+        aprsMailWarning(c);
+        frame(rows, c);
+    }
+
+    // ---------------------------------------------------------------- moving to a new phone
+
+    private boolean backupMail;                      // include Winlink mail; off every time the app starts
+    private boolean backupBusy;
+    private HrlBackup restoring;                     // the file that's open, nothing changed yet
+    private boolean restoreReplace;
+    private final List<String> restoreNotes = new ArrayList<>();
+
+    private int mailCount() {
+        int n = 0;
+        for (String f : WlMailbox.FOLDERS) n += wl().mailbox.count(f);
+        return n;
+    }
+
+    private void buildBackup(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "MOVE TO A NEW PHONE", "One file with your setup in it");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        if (!restoreNotes.isEmpty()) {
+            c.add(new TermView.Row().add("RESTORED", HOT, true).noPress());
+            for (String s : restoreNotes) text(c, "- " + s, HOT);
+            c.add(new TermView.Row().noPress());
+        }
+        c.add(new TermView.Row().add("ON THE OLD PHONE", DIM, true).noPress());
+        text(c, "Saves your settings, theme, stations, routes and Winlink gateways.", SEC0);
+        final int mail = mailCount();
+        c.add(choice(backupMail, "Winlink mail too (" + mail + (mail == 1 ? " message)" : " messages)"), () -> {
+            backupMail = !backupMail;
+            render(false);
+        }));
+        c.add(button(backupBusy ? "Saving ..." : "Save to a file", HOT, this::pickBackup));
+        List<String> typed = BackupKeys.typedInRoutes(prefs.getString(KEY_ROUTES, ""));
+        if (!typed.isEmpty()) {
+            c.add(new TermView.Row().noPress());
+            text(c, "! Your routes type these at a node, and they go in the file. Take out any that's a password first (TERMINAL 3):", ALERT);
+            for (String s : typed) c.add(new TermView.Row().add("  " + fit(s, W - 2), ALERT, false).noPress());
+        }
+        c.add(new TermView.Row().noPress());
+        c.add(new TermView.Row().add("ON THE NEW PHONE", DIM, true).noPress());
+        text(c, "Get the file onto it, then open it here. You see what's in it before anything changes.", SEC0);
+        c.add(button("Open a backup file", HOT, () -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startPicker(i, REQ_RESTORE);
+        }));
+        c.add(new TermView.Row().noPress());
+        text(c, "Left out, so set them again on the new phone: your Winlink password (WINLINK 8) and your Bluetooth radio (RADIO 9). "
+                + "Session logs, APRS messages and what you typed in the terminal stay behind too.", ALERT);
+        text(c, "The file isn't locked. It has your call sign, any fixed position you set" + (backupMail ? ", your mail" : "")
+                + " and your station notes in it, so don't post it anywhere public.", DIM);
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private void startPicker(Intent i, int req) {
+        try {
+            startActivityForResult(i, req);
+        } catch (android.content.ActivityNotFoundException e) {
+            showMessage("This phone has no file picker", ALERT);
+        }
+    }
+
+    private void pickBackup() {
+        if (backupBusy) return;
+        String day = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        startPicker(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, "PocketPacket-backup-" + day + ".zip"), REQ_BACKUP);
+    }
+
+    private void writeBackup(final Uri uri) {
+        if (backupBusy) return;
+        backupBusy = true;
+        final boolean mail = backupMail;
+        final HrlBackup b = new HrlBackup();
+        b.app = BackupKeys.APP;
+        b.appVersion = versionName();
+        b.made = System.currentTimeMillis();
+        BackupKeys.collect(prefs.getAll(), b);
+        render(false);
+        new Thread(() -> {
+            String err = null;
+            int n = 0;
+            try {
+                if (mail) {
+                    WlMailbox mb = wl().mailbox;
+                    StringBuilder read = new StringBuilder();
+                    for (String f : WlMailbox.FOLDERS) {
+                        for (WlMailbox.Entry e : mb.list(f)) {
+                            String path = "winlink/" + f + "/" + e.mid + ".b2f";
+                            WlMessage m = mb.load(f, e.mid);
+                            if (m == null || !BackupKeys.mail(path)) continue;
+                            b.files.put(path, m.toBytes());
+                            if (e.read) read.append(e.mid).append('\n');
+                            n++;
+                        }
+                    }
+                    b.files.put(BackupKeys.READ_LIST, read.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException("couldn't open the file");
+                    b.write(out);
+                }
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {     // make sure it can be read back
+                    if (in == null || !HrlBackup.read(in).settings.equals(b.settings)) throw new IOException("it didn't save properly");
+                }
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "couldn't write the file" : e.getMessage();
+            }
+            final String ferr = err;
+            final int count = n;
+            runOnUiThread(() -> {
+                backupBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (ferr != null) showMessage("Not saved: " + ferr, ALERT);
+                else showMessage("Saved " + b.settings.size() + " settings" + (mail ? " and " + count + " mail messages" : ", no mail"), HOT);
+                render(false);
+            });
+        }, "backup").start();
+    }
+
+    private void openBackup(final Uri uri) {
+        new Thread(() -> {
+            HrlBackup b = null;
+            String err = null;
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("couldn't open it");
+                b = HrlBackup.read(in);
+                if (!b.app.equals(BackupKeys.APP)) throw new IOException("it's a backup from " + b.app + ". Open it in that app");
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "couldn't read it" : e.getMessage();
+            }
+            final HrlBackup fb = b;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (ferr != null) {
+                    showMessage("Can't use that file: " + ferr, ALERT);
+                    return;
+                }
+                restoring = fb;
+                restoreReplace = false;
+                restoreNotes.clear();
+                if (!screen.equals("restore")) go("restore");
+                else render(true);
+            });
+        }, "restore").start();
+    }
+
+    private static String words(Object v) {
+        return v == null || v.toString().isEmpty() ? "none" : v.toString();
+    }
+
+    private void buildRestore(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        pageHeader(rows, imgs, "RESTORE", "Nothing has changed yet");
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row().noPress());
+        final HrlBackup b = restoring;
+        if (b == null) {
+            text(c, "Open a backup file first.", DIM);
+            frame(rows, c);
+            return;
+        }
+        java.util.Map<String, ?> now = prefs.getAll();
+        final List<String> mail = new ArrayList<>();
+        for (String p : b.files.keySet()) if (BackupKeys.mail(p)) mail.add(p);
+        c.add(new TermView.Row().add("IN THE FILE", DIM, true).noPress());
+        kv(c, "MADE", new SimpleDateFormat("MMM d, yyyy, h:mm a", Locale.US).format(new Date(b.made)), SEC0);
+        kv(c, "BY", b.app + " " + b.appVersion, SEC0);
+        c.add(new TermView.Row().noPress());
+        c.add(new TermView.Row().add(pad("", 12) + pad("IN FILE", 14) + "THIS PHONE", DIM, true).noPress());
+        both(c, "Call sign", words(b.settings.get(KEY_CALL)), words(now.get(KEY_CALL)));
+        both(c, "APRS call", words(b.settings.get(KEY_ACALL)), words(now.get(KEY_ACALL)));
+        both(c, "Theme", b.settings.get(KEY_THEME) == null ? "default" : words(b.settings.get(KEY_THEME)), theme.name);
+        both(c, "Stations", "" + BackupKeys.count(b.settings.get(KEY_STATIONS)), "" + BackupKeys.count(now.get(KEY_STATIONS)));
+        both(c, "Routes", "" + BackupKeys.count(b.settings.get(KEY_ROUTES)), "" + BackupKeys.count(now.get(KEY_ROUTES)));
+        both(c, "Gateways", "" + BackupKeys.count(b.settings.get(KEY_WGATES)), "" + BackupKeys.count(now.get(KEY_WGATES)));
+        both(c, "Mail", "" + mail.size(), "" + mailCount());
+        c.add(new TermView.Row().noPress());
+        final java.util.Map<String, Object> ch = BackupKeys.changes(b, now, restoreReplace);
+        c.add(choice(!restoreReplace, "Only add what's missing here", () -> {
+            restoreReplace = false;
+            render(false);
+        }));
+        c.add(choice(restoreReplace, "Replace mine with the file's", () -> {
+            restoreReplace = true;
+            render(false);
+        }));
+        int over = 0;
+        for (String k : ch.keySet()) if (now.get(k) != null && !"".equals(now.get(k))) over++;
+        text(c, ch.size() + (ch.size() == 1 ? " setting changes" : " settings change") + (restoreReplace && over > 0 ? ", and " + over
+                + " of yours " + (over == 1 ? "is" : "are") + " replaced, lists included." : ".")
+                + " Mail is only ever added.", restoreReplace && over > 0 ? ALERT : SEC0);
+        c.add(new TermView.Row().noPress());
+        final int replaced = restoreReplace ? over : 0;
+        c.add(button("Restore", HOT, () -> {
+            if (PacketMonitor.get().isRunning()) {
+                showMessage("Stop the monitor first (MONITOR 1)", ALERT);
+                return;
+            }
+            if (wl().busy()) {
+                showMessage("A Winlink session is running. Wait for it to finish", ALERT);
+                return;
+            }
+            if (replaced > 0) confirm("Replace " + replaced + " of this phone's settings with the file's? This can't be undone.", () -> restore(b, ch, mail));
+            else restore(b, ch, mail);
+        }));
+        c.add(new TermView.Row().noPress());
+        frame(rows, c);
+    }
+
+    private static void both(List<TermView.Row> c, String name, String file, String here) {
+        c.add(new TermView.Row().add(pad(name, 12), SUB).add(pad(fit(file, 13), 14), HOT, false).add(fit(here, W - 26), SEC0, false).noPress());
+    }
+
+    private void restore(HrlBackup b, java.util.Map<String, Object> ch, List<String> mail) {
+        SharedPreferences.Editor e = prefs.edit();
+        for (java.util.Map.Entry<String, Object> x : ch.entrySet()) {
+            Object v = x.getValue();
+            if (v instanceof String) e.putString(x.getKey(), (String) v);
+            else if (v instanceof Boolean) e.putBoolean(x.getKey(), (Boolean) v);
+            else if (v instanceof Integer) e.putInt(x.getKey(), (Integer) v);
+            else if (v instanceof Long) e.putLong(x.getKey(), (Long) v);
+        }
+        restoreNotes.clear();
+        if (!e.commit()) {
+            showMessage("Couldn't save the settings on this phone", ALERT);
+            return;
+        }
+        int added = 0, had = 0, bad = 0;
+        WlMailbox mb = wl().mailbox;
+        for (String p : mail) {
+            String[] s = p.split("/");
+            String mid = s[2].substring(0, s[2].length() - 4);
+            if (mb.haveInbound(mid) || mb.load(WlMailbox.OUTBOX, mid) != null) {
+                had++;
+                continue;
+            }
+            try {
+                byte[] raw = b.files.get(p);
+                WlMessage.parse(raw);
+                mb.save(s[1], raw, mid);
+                added++;
+            } catch (IOException | RuntimeException x) {
+                bad++;
+            }
+        }
+        byte[] read = b.files.get(BackupKeys.READ_LIST);
+        if (read != null) {
+            for (String m : new String(read, java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                if (m.matches("[A-Za-z0-9_]{1,40}")) mb.markRead(m);
+            }
+        }
+        theme = HrlTheme.byName(prefs.getString(KEY_THEME, HrlTheme.DEFAULT));
+        crt = prefs.getBoolean(KEY_CRT, false);
+        applyRadioSettings();
+        applyAprsSettings();
+        restoring = null;
+        restoreNotes.add(ch.size() + (ch.size() == 1 ? " setting" : " settings"));
+        if (!mail.isEmpty()) {
+            restoreNotes.add(added + " mail messages" + (had > 0 ? ", " + had + " already here" : "") + (bad > 0 ? ", " + bad + " couldn't be read" : ""));
+        }
+        if (prefs.getString(KEY_WPASS, "").isEmpty()) restoreNotes.add("Now enter your Winlink password again: WINLINK 8");
+        if (btLink() && prefs.getString(KEY_BTADDR, "").isEmpty()) restoreNotes.add("And pick your Bluetooth radio again: RADIO 9");
+        if (!stack.isEmpty() && stack.peek().equals("backup")) screen = stack.pop();
+        else screen = "backup";
+        render(true);
+        showMessage("Restored", HOT);
+    }
+
     // ---------------------------------------------------------------- compose
 
     private String editingMid;     // outbox message being edited (replaced on save)
+    private boolean composeForAprs;    // on to "send by APRS" once it's in the outbox
 
     // attachments for the message being written
     static final String KEY_WL_PHOTO = "wlPhotoSize";   // 0 small, 1 medium, 2 large
@@ -3778,10 +4264,16 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
                 showMessage("Couldn't save: " + e.getMessage(), ALERT);
                 return;
             }
+            boolean byAprs = composeForAprs;
+            composeForAprs = false;
             editingMid = null;
             composeRefresh = null;
             composeFiles.clear();
             d.dismiss();
+            if (byAprs) {
+                go("wlaprs:" + m.mid());
+                return;
+            }
             int size = Lzhuf.compress(m.toBytes()).length;
             showMessage("In the outbox (" + size + " bytes compressed, about " + Math.max(1, size / 80)
                     + " s on the air)", HOT);
@@ -3789,6 +4281,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         };
         TermView.Row cancel = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
         cancel.tap = c -> {
+            composeForAprs = false;
             editingMid = null;
             composeRefresh = null;
             composeFiles.clear();
@@ -3810,6 +4303,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         sv.addView(box);
         d.setContentView(sv);
         d.setOnCancelListener(x -> {
+            composeForAprs = false;
             editingMid = null;
             composeRefresh = null;
             composeFiles.clear();
@@ -3898,6 +4392,13 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_BACKUP || requestCode == REQ_RESTORE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                if (requestCode == REQ_BACKUP) writeBackup(data.getData());
+                else openBackup(data.getData());
+            }
+            return;
+        }
         if (requestCode != REQ_WL_PHOTO && requestCode != REQ_WL_FILE) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
@@ -4187,6 +4688,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             screen = "main";
             render(true);
         }));
+        c.add(button("Move from another phone", SEC0, () -> go("backup")));
         c.add(button("Quick start guide", SEC0, () -> go("help:quick")));
         c.add(button("System check", SEC0, () -> go("check")));
         c.add(new TermView.Row().noPress());
@@ -4834,6 +5336,7 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
         c.add(new TermView.Row().noPress());
         c.add(button("New message", HOT, this::newAprsMessage));
         c.add(button("Weather request", SEC0, this::openWeather));
+        c.add(button("Winlink email", SEC0, () -> go("wlaprs")));
         c.add(new TermView.Row().noPress());
         List<String> convos = a.messenger.conversations();
         if (convos.isEmpty()) c.add(new TermView.Row().add("No messages yet.", DIM).noPress());
@@ -4889,10 +5392,10 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
             String head;
             int tok;
             if (m.outgoing) {
-                String state = m.acked ? "✓ delivered" : m.rejected ? "✗ rejected" : m.failed ? "✗ no ack"
+                String state = m.acked ? "✓ delivered" : m.rejected ? "✗ rejected" : m.failed ? "✗ no ack" : m.stopped ? "stopped"
                         : "sending (" + m.tries + "/5)";
                 head = "you  ·  " + shortAge(nowE - m.time) + " ago  ·  " + state;
-                tok = m.acked ? HOT : (m.failed || m.rejected) ? ALERT : STN;
+                tok = m.acked ? HOT : (m.failed || m.rejected) ? ALERT : m.stopped ? DIM : STN;
             } else {
                 head = other + "  ·  " + shortAge(nowE - m.time) + " ago";
                 tok = SUB;
@@ -6417,13 +6920,18 @@ public class MainActivity extends Activity implements PacketMonitor.Listener, Wi
     /** "│   [n] Name ........ TAG │" — tag right-aligned, whole row inverse while pressed. */
     private static TermView.Row item(int sec, int n, String name, int nameTok, String tag, int tagTok,
                                      TermView.Tap tap) {
+        return item(sec, String.valueOf(n), name, nameTok, tag, tagTok, tap);
+    }
+
+    private static TermView.Row item(int sec, String key, String name, int nameTok, String tag, int tagTok,
+                                     TermView.Tap tap) {
         int inner = COLS - 2;
         String right = (tag == null || tag.isEmpty()) ? " " : " " + tag + " ";
         String nm = "] " + name;
         int used = 4 + 1 + nm.length() + right.length();
         TermView.Row r = new TermView.Row().add("│", sec)
                 .add("   [", nameTok, false)
-                .add(String.valueOf(n), HOT)
+                .add(key, HOT)
                 .add(nm + spaces(Math.max(0, inner - used)), nameTok, false)
                 .add(right, tagTok)
                 .add("│", sec);

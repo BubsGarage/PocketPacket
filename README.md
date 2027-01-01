@@ -29,6 +29,11 @@ A **Hamer Radio Labs** project, from Bub's Garage.
   and direction. Save one or connect to it. The list is in the app, so it works with no internet.
 - **Weather by APRS message**: ask WXBOT, WXYO or WXNOW for a forecast or nearby readings over the radio. Needs an
   APRS igate in range that passes replies back to RF.
+- **Winlink email by APRS**: send a short message through Winlink's APRS gateway (WLNK-1), and list and read waiting
+  mail, when an igate is in range but no packet gateway is. Shows every packet before it goes. Public, and needs replies
+  passed back to RF.
+- **Move to a new phone**: settings, theme, stations, routes, gateways and (if you choose) Winlink mail in one file.
+  Passwords are left out. The format is in [docs/BACKUP-FORMAT.md](docs/BACKUP-FORMAT.md).
 - **Stations heard**: who's on the channel, heard direct or via a digi, with node, BBS and RMS
   labels. Tap one to connect. HEARD or `/j` in the terminal.
 - **Bluetooth TNC**: use a radio or TNC with Bluetooth KISS (Classic or BLE) instead of the DigiRig,
@@ -142,6 +147,8 @@ java -cp build WinlinkTest     # LZHUF, secure login, messages, B2F sessions
 java -cp build GatewayTest     # gateway finder: which gateways are kept, distances, the list in the app
 java -cp build NodeTest        # node finder: reading the directory, no contact details, distances, the list in the app
 java -cp build WxTest          # weather by APRS message: the text sent, and its replies
+java -cp build AprsLinkTest    # Winlink email by APRS against a made-up gateway: login, lost packets, stopping
+java -cp build BackupTest      # moving to a new phone: what is saved, what is left out, reading it back
 java -cp build AprsFreqTest    # the APRS frequency in each part of the world
 java -cp build UpdateTest      # GitHub release parsing and version compare
 ```
@@ -164,6 +171,8 @@ java -cp build UpdateTest      # GitHub release parsing and version compare
 | `core/GatewayList.java`, `tools/MakeGateways.java` | The Winlink gateway list: filter, distances, update; and the tool that makes the copy in the app |
 | `core/NodeList.java`, `tools/MakeNodes.java` | The packet node list, and the tool that makes the copy in the app |
 | `core/WxRequest.java` | Weather by APRS message: the services and what to send them |
+| `core/AprsLink.java` | Winlink email by APRS: the packets, the login, and waiting for Winlink's confirmation |
+| `core/HrlBackup.java`, `core/BackupKeys.java` | The backup file the HRL apps share, and which PocketPacket settings go in it |
 | `PacketMonitor.java` | The station: audio in, frames, link, APRS, Winlink hand-off |
 | `Transmitter.java`, `UsbPtt.java` | Carrier sense, audio out, USB PTT: DigiRig (CP2102 RTS) and AIOC (CDC DTR), no library |
 | `BtTnc.java` | Bluetooth KISS TNCs (Classic SPP and BLE) |
@@ -192,6 +201,8 @@ logos are not covered by the licence; see LICENSE.
 - Weather services PocketPacket can send messages to: [WXBOT](https://sites.google.com/site/ki6wjp/wxbot) by Martin
   Nile KI6WJP, [WXYO](http://www.aprs.ro/doc/WxYo.php) by Florin YO8SDE, and
   [WXNOW](https://www.aprslive.com/wxnow) by the APRSD project.
+- Email by APRS uses [APRSLink](https://winlink.org/APRSLink), a service of the Winlink system. PocketPacket only sends
+  it messages.
 - lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake.
 - DejaVu Sans Mono font.
 

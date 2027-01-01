@@ -28,6 +28,13 @@ public final class AprsMessenger {
         public final long time;
         public int tries;              // outgoing: times sent
         public boolean acked, failed, rejected;
+        public boolean stopped;        // outgoing: we gave up on purpose
+
+        /** Outgoing and not settled yet: it may still be sent again. */
+        public boolean pending() {
+            return outgoing && !acked && !failed && !rejected && !stopped;
+        }
+
         long nextAt;
         public boolean unread;         // incoming
 
@@ -77,7 +84,7 @@ public final class AprsMessenger {
     /** True if this same text to this station is still being sent (no ack yet, not given up). */
     public synchronized boolean sending(String to, String text) {
         for (Msg m : messages(to.trim())) {
-            if (m.outgoing && !m.acked && !m.failed && !m.rejected && m.text.equals(text)) return true;
+            if (m.pending() && m.text.equals(text)) return true;
         }
         return false;
     }
@@ -103,6 +110,16 @@ public final class AprsMessenger {
         io.send(Aprs.messageInfo(m.other, m.text, m.id));
     }
 
+    /** Don't send this one again. */
+    public synchronized void stop(Msg m) {
+        if (m.pending()) m.stopped = true;
+    }
+
+    /** The other station answered it, so it got there even if the ack was lost: no more repeats. */
+    public synchronized void answered(Msg m) {
+        if (m.pending()) m.acked = true;
+    }
+
     /** Retries; call every second or so. */
     public void tick() {
         boolean changed = false;
@@ -110,7 +127,7 @@ public final class AprsMessenger {
             long now = io.now();
             for (List<Msg> l : convos.values()) {
                 for (Msg m : l) {
-                    if (!m.outgoing || m.acked || m.failed || m.rejected) continue;
+                    if (!m.pending()) continue;
                     if (now >= m.nextAt) {
                         if (m.tries > RETRY_S.length) {
                             m.failed = true;
@@ -221,7 +238,7 @@ public final class AprsMessenger {
     public synchronized int pending() {
         int n = 0;
         for (List<Msg> l : convos.values())
-            for (Msg m : l) if (m.outgoing && !m.acked && !m.failed && !m.rejected) n++;
+            for (Msg m : l) if (m.pending()) n++;
         return n;
     }
 }

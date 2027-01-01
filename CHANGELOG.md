@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.0
+- Winlink email by APRS: WINLINK 0, Email by APRS. Send a short text message through Winlink's APRS gateway, WLNK-1,
+  when you can reach an igate but no packet gateway. Write a new one or pick one from the Outbox. PocketPacket shows
+  every packet first and sends when you tap. It's marked sent only when Winlink confirms it.
+- List and read your waiting Winlink mail the same way.
+- Your Winlink password is never sent. This kind of mail is public, needs an igate in range, and needs replies passed
+  back to RF.
+- Move to a new phone: the last item in CONFIG. Saves your settings, theme, stations, routes and gateways to one file,
+  and restores them on another phone. Winlink mail is included only if you turn that on. Passwords are left out.
+- Before a restore you see what's in the file, and choose between adding what's missing and replacing what's there.
+- APRS messages you stop now say "stopped".
+- The release script names the GitHub repo itself, so gh doesn't need a default one.
+
 ## 2.3.0
 - Main screen: a big OPEN TERMINAL button near the top. It starts the monitor too, if it's off. In APRS mode the
   button opens your messages.

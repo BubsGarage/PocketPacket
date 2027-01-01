@@ -84,6 +84,14 @@ final class HelpText {
             "- Tap a section's title, like [C] CONFIG, to open it or fold it up. PocketPacket remembers which ones you keep open.",
             "- CONFIG 1 means item 1 in the CONFIG section.",
             "",
+            "# MOVING TO A NEW PHONE",
+            "1. Old phone: CONFIG, Move to a new phone, Save to a file. Turn on Winlink mail if you want your messages in it too.",
+            "2. Get the file onto the new phone: USB cable, Quick Share, a memory card.",
+            "3. New phone: the same page, Open a backup file. You see what's in it, and choose to add what's missing or to replace "
+                    + "what's there. Stop the monitor first.",
+            "4. Enter your Winlink password again (WINLINK 8), and pick your Bluetooth radio again (RADIO 9).",
+            "! The file isn't locked. Don't post it in public. If a saved route types a password, that's in it too; the page warns you.",
+            "",
             "# CONNECT",
             "1. Tap OPEN TERMINAL on the main screen. It starts the monitor too, if it's off.",
             "2. Type  c  and your local node's call or alias (for example  c MYNODE) and tap Enter. Allow USB access the first time (that's PTT).",
@@ -256,8 +264,25 @@ final class HelpText {
             "> 1200 baud moves about 100 bytes a second, less through digipeaters. Keep "
                     + "messages short; a photo can take several minutes. By internet it's seconds.",
             "",
+            "# EMAIL BY APRS",
+            "WINLINK 0 sends a short message through Winlink's APRS gateway, WLNK-1. Use it when you can reach an APRS "
+                    + "igate but no packet gateway.",
+            "1. Switch to APRS mode, radio on the APRS frequency, monitor running. Your Winlink account has to match your APRS call.",
+            "2. Send a position beacon first. Winlink only answers stations it has heard one from.",
+            "3. Write a new message, or pick one from the Outbox. One address, text only, 10 lines at most. If it won't fit, "
+                    + "PocketPacket says why and leaves it in the Outbox.",
+            "4. You see every packet before it goes. Nothing is sent until you tap Send it.",
+            "5. It moves to Sent only when Winlink confirms it. Stop ends it at any time, and it stays in the Outbox.",
+            "- Check my mail lists up to 5 waiting messages. Tap one to read it. It stays in your Winlink mailbox.",
+            "- If it says it wasn't confirmed, the email may still have gone. Look for it in your Winlink account before sending it again.",
+            "! It's public. Anyone can read it on the radio and on APRS websites.",
+            "! It needs an igate that hears you, and igates that pass replies back to RF. Without the replies you can't log in.",
+            "",
             "# YOUR PASSWORD",
-            "Winlink uses secure login: the gateway sends a challenge and PocketPacket answers "
+            "By APRS, Winlink asks for three characters of your password, a different three each time. PocketPacket sends those "
+                    + "mixed with three made-up ones, never the whole password. Someone who listens to many logins could work out "
+                    + "parts of it, so don't use it anywhere else.",
+            "In a normal session, Winlink uses secure login: the gateway sends a challenge and PocketPacket answers "
                     + "with a code worked out from your password. The password itself never goes "
                     + "on the air. It's kept in PocketPacket's private storage on this phone.",
             "",
@@ -469,6 +494,7 @@ final class HelpText {
                     + "(www.ww2bsa.org)",
             "- Weather services: WXBOT by Martin Nile KI6WJP, WXYO by Florin YO8SDE, and WXNOW by the APRSD project. "
                     + "PocketPacket only sends them messages",
+            "- Email by APRS uses APRSLink, a service of the Winlink system. PocketPacket only sends it messages",
             "- lzhuf.c by Haruhiko Okumura, Haruyasu Yoshizaki and Kenji Rikitake",
             "- DejaVu Sans Mono font (Bitstream Vera license)",
             "- Look and colour themes from Go Bag Command and APRS2TAK",

@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+REPO=BubsGarage/PocketPacket
 KEY_SHA=8035b5f8217ab5b195b519774833f1bd8ccc82da6f1d1009234f0c28a5a14212
 die() { echo "$*"; exit 1; }
 
@@ -21,7 +22,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD)
 [ -f keystore.properties ] || die "No keystore.properties here, so this computer can't sign a release. See RELEASING.md"
 command -v gh >/dev/null || die "GitHub's gh tool isn't installed (Mac: brew install gh, then gh auth login)"
 gh auth status >/dev/null 2>&1 || die "Not logged in to GitHub - run: gh auth login"
-if gh release view "$TAG" >/dev/null 2>&1; then die "Release $TAG already exists"; fi
+if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then die "Release $TAG already exists"; fi
 
 # apksigner from the newest build tools: ~/Android/Sdk on Linux, ~/Library/Android/sdk on a Mac
 APKSIGNER=""
@@ -48,5 +49,5 @@ git push origin main
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG"
 git push origin "$TAG"
 
-gh release create "$TAG" "$OUT" --title "PocketPacket $VER" --notes "$NOTES" --latest
-echo "== Published: https://github.com/BubsGarage/PocketPacket/releases/tag/$TAG"
+gh release create "$TAG" "$OUT" --repo "$REPO" --title "PocketPacket $VER" --notes "$NOTES" --latest
+echo "== Published: https://github.com/$REPO/releases/tag/$TAG"
